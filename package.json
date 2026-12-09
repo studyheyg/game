@@ -1,0 +1,13 @@
+{
+  "name": "basketball-1v1",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=iife --outfile=game.js",
+    "watch": "esbuild src/main.js --bundle --format=iife --outfile=game.js --watch"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0"
+  }
+}
