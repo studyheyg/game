@@ -91,7 +91,7 @@ function stepBall(s, dt) {
   const hd = Math.hypot(b.x, b.z - C.RIM_Z);
   if (!b.scored && py > C.RIM_Y && b.y <= C.RIM_Y && b.vy < 0 && hd < C.RIM_R - 0.04) {
     b.scored = true;
-    const pts = b.shotFrom > C.THREE_PT ? 3 : 2;
+    const pts = b.shotFrom > C.THREE_PT ? 2 : 1;
     s.score[b.shooter] += pts;
     s.events.push({ type: "score", pts, swish: !b.touched, who: b.shooter });
   }

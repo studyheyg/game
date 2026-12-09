@@ -22,7 +22,7 @@ function handleEvents() {
     else if (e.type === "dribble") beep(90, 0.07, "sine", 0.15);
     else if (e.type === "rim") beep(520, 0.09, "square", 0.08);
     else if (e.type === "board") beep(220, 0.1, "square", 0.1);
-    else if (e.type === "score") { say(e.swish ? `SWISH! +${e.pts}` : e.pts === 3 ? "3점슛! +3" : "굿! +2", e.swish ? "#7dff9a" : "#ffd24a"); [660, 880, 1100].forEach((f, i) => setTimeout(() => beep(f, 0.12, "triangle"), i * 70)); }
+    else if (e.type === "score") { say(e.swish ? `SWISH! +${e.pts}` : e.pts === 2 ? "외곽슛! +2" : "굿! +1", e.swish ? "#7dff9a" : "#ffd24a"); [660, 880, 1100].forEach((f, i) => setTimeout(() => beep(f, 0.12, "triangle"), i * 70)); }
     else if (e.type === "miss") say("아쉬워요!", "#ff7a6a");
     else if (e.type === "steal") { say("스틸 당했다!", "#ff7a6a"); beep(180, 0.2, "sawtooth", 0.15); }
     else if (e.type === "over") endGame();
@@ -50,7 +50,7 @@ function hud() {
   const p = state.players[ME], pw = p.charging ? power(p.chargeT) : 0;
   $("score").textContent = state.score[ME]; $("time").textContent = Math.ceil(state.timeLeft) + "초";
   $("time").style.color = state.timeLeft < 10 ? "#ff5a4a" : "#ffd24a";
-  const dist = Math.hypot(p.x, C.RIM_Z - p.z); $("dist").textContent = `골대 ${dist.toFixed(1)}m ${dist > C.THREE_PT ? "(3점)" : "(2점)"}  |  최고 ${best}점`;
+  const dist = Math.hypot(p.x, C.RIM_Z - p.z); $("dist").textContent = `골대 ${dist.toFixed(1)}m ${dist > C.THREE_PT ? "(2점)" : "(1점)"}  |  최고 ${best}점`;
   $("fill").style.width = pw * 100 + "%";
   const ip = hint ? idealPower(state, ME) : null; $("ideal").style.display = ip === null ? "none" : "block"; if (ip !== null) $("ideal").style.left = ip * 100 + "%";
   if (msgT > 0) { msgT -= 1 / 60; if (msgT < 0.5) $("msg").style.opacity = msgT * 2; }
