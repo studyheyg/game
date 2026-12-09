@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>1인칭 농구 슈팅</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+  canvas{display:block;width:100vw;height:100vh;cursor:crosshair}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+let W, H, F, DPR;
+const FOV = 1.2;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  F = H * 0.5 / Math.tan(FOV / 2);
+}
+addEventListener("resize", resize); resize();
+
+// ---------- 상수 ----------
+const G = 9.8, BALL_R = 0.12, RIM_R = 0.30, RIM_Y = 3.05, RIM_Z = 13.0, BOARD_Z = 13.45;
+const ARC = 0.75;          // 시선 방향에 더해지는 발사 각도(rad)
+const EYE = 1.7, RELEASE_Y = 1.95;
+const GAME_TIME = 60;
+
+// ---------- 상태 ----------
+const cam = { x: 0, z: 4, yaw: 0, pitch: 0.12 };
+const keys = {};
+let state = "menu";        // menu | play | over
+let timeLeft = GAME_TIME, score = 0, made = 0, shots = 0, streak = 0, best = +(localStorage.bbBest || 0);
+let charging = false, chargeT = 0, hint = true;
+let msg = "", msgT = 0, msgColor = "#fff";
+const ball = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mode: "held", age: 0, scored: false, touched: false, shotFrom: 0, spin: 0, wait: 0 };
+
+// ---------- 오디오 ----------
+let ac;
+function beep(f, d = 0.1, type = "sine", v = 0.12) {
+  if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.value = f; g.gain.value = v;
+  g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + d);
+  o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + d);
+}
+
+// ---------- 3D 투영 ----------
+function toCam(x, y, z) {
+  const dx = x - cam.x, dy = y - EYE, dz = z - cam.z;
+  const cy_ = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const cx = dx * cy_ - dz * sy, z1 = dx * sy + dz * cy_;
+  return [cx, dy * cp - z1 * sp, dy * sp + z1 * cp];
+}
+const NEAR = 0.1;
+const proj = c => [W / 2 + F * c[0] / c[2], H / 2 - F * c[1] / c[2]];
+function clipSeg(a, b) {
+  if (a[2] < NEAR && b[2] < NEAR) return null;
+  if (a[2] < NEAR) { const t = (NEAR - a[2]) / (b[2] - a[2]); a = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, NEAR]; }
+  else if (b[2] < NEAR) { const t = (NEAR - b[2]) / (a[2] - b[2]); b = [b[0] + (a[0] - b[0]) * t, b[1] + (a[1] - b[1]) * t, NEAR]; }
+  return [a, b];
+}
+function line3(pts, color, width, closed) {
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
+  const n = pts.length, cs = pts.map(p => toCam(p[0], p[1], p[2]));
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const s = clipSeg(cs[i], cs[(i + 1) % n]); if (!s) continue;
+    const p = proj(s[0]), q = proj(s[1]); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
+  }
+  ctx.stroke();
+}
+function poly3(pts, fill) {
+  let cs = pts.map(p => toCam(p[0], p[1], p[2])), out = [];
+  for (let i = 0; i < cs.length; i++) {
+    const a = cs[i], b = cs[(i + 1) % cs.length], ina = a[2] >= NEAR, inb = b[2] >= NEAR;
+    if (ina) out.push(a);
+    if (ina !== inb) { const t = (NEAR - a[2]) / (b[2] - a[2]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, NEAR]); }
+  }
+  if (out.length < 3) return;
+  ctx.fillStyle = fill; ctx.beginPath();
+  out.forEach((c, i) => { const p = proj(c); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); });
+  ctx.fill();
+}
+const rect = (x0, x1, z0, z1) => [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]];
+const wall = (x0, z0, x1, z1, y0, y1) => [[x0, y0, z0], [x1, y0, z1], [x1, y1, z1], [x0, y1, z0]];
+
+// ---------- 코트 / 골대 그리기 ----------
+function drawWorld() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#1b2238"); g.addColorStop(1, "#0d1020");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // 벽
+  poly3(wall(-14, 20, 14, 20, 0, 9), "#27304d");
+  poly3(wall(-14, -14, 14, -14, 0, 9), "#232b45");
+  poly3(wall(-14, -14, -14, 20, 0, 9), "#2a3454");
+  poly3(wall(14, -14, 14, 20, 0, 9), "#2a3454");
+  [[-14, 20, 14, 20], [-14, -14, 14, -14], [-14, -14, -14, 20], [14, -14, 14, 20]].forEach(w =>
+    poly3(wall(w[0], w[1], w[2], w[3], 2.0, 2.5), "#c0392b"));
+  // 바닥
+  poly3(rect(-14, 14, -14, 20), "#3a2616");
+  poly3(rect(-7.5, 7.5, 0.6, 14.6), "#c98a4b");
+  // 나무 결
+  ctx.globalAlpha = 0.12;
+  for (let x = -7; x < 7.5; x += 0.5) line3([[x, 0, 0.6], [x, 0, 14.6]], "#5a3410", 1);
+  ctx.globalAlpha = 1;
+  // 페인트 구역
+  poly3(rect(-2.45, 2.45, 8.8, 14.6), "#b8442f");
+  // 라인
+  const L = "#fff", lw = Math.max(1.5, H / 400);
+  line3([[-7.5, 0, 0.6], [7.5, 0, 0.6], [7.5, 0, 14.6], [-7.5, 0, 14.6]], L, lw, true);
+  line3([[-2.45, 0, 14.6], [-2.45, 0, 8.8], [2.45, 0, 8.8], [2.45, 0, 14.6]], L, lw);
+  const circ = (cx, cz, r, a0, a1, n = 40) => { const p = []; for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; p.push([cx + r * Math.sin(a), 0, cz - r * Math.cos(a)]); } return p; };
+  line3(circ(0, 8.8, 1.8, -Math.PI, Math.PI, 40), L, lw);
+  const phi = Math.asin(6.6 / 6.75);
+  line3(circ(0, RIM_Z, 6.75, -phi, phi, 60), L, lw);
+  line3([[-6.6, 0, 14.6], [-6.6, 0, RIM_Z - 6.75 * Math.cos(phi)]], L, lw);
+  line3([[6.6, 0, 14.6], [6.6, 0, RIM_Z - 6.75 * Math.cos(phi)]], L, lw);
+  line3(circ(0, 0.6, 1.8, Math.PI / 2, Math.PI * 1.5 - 0.0, 30).map(p => [p[0], 0, 0.6 + (0.6 - p[2]) * -1 * -1]).filter(p => p[2] >= 0.6), L, lw);
+}
+
+function drawShadow() {
+  if (ball.mode === "held") return;
+  const c = toCam(ball.x, 0.01, ball.z); if (c[2] < NEAR) return;
+  const p = proj(c), r = F * BALL_R / c[2], k = Math.max(0.2, 1 - ball.y / 5);
+  ctx.fillStyle = `rgba(0,0,0,${0.35 * k})`; ctx.beginPath();
+  ctx.ellipse(p[0], p[1], r * 1.1 * k, r * 0.35 * k, 0, 0, 7); ctx.fill();
+}
+
+function drawHoopBack() {
+  const lw = F / 40;
+  // 지지대
+  const poleW = (z) => lw;
+  line3([[0, 0, 16.5], [0, 3.7, 16.5]], "#555", 14 * H / 900);
+  line3([[0, 3.7, 16.5], [0, 3.55, BOARD_Z + 0.02]], "#666", 9 * H / 900);
+  // 백보드
+  const bp = [[-0.9, 2.75, BOARD_Z], [0.9, 2.75, BOARD_Z], [0.9, 4.0, BOARD_Z], [-0.9, 4.0, BOARD_Z]];
+  poly3(bp, "rgba(210,225,240,0.55)");
+  line3(bp, "#e8eef5", 3, true);
+  line3([[-0.3, 3.05, BOARD_Z - 0.01], [0.3, 3.05, BOARD_Z - 0.01], [0.3, 3.5, BOARD_Z - 0.01], [-0.3, 3.5, BOARD_Z - 0.01]], "#e8472f", 2.5, true);
+}
+function ringPts(r, y, n = 32) { const p = []; for (let i = 0; i <= n; i++) { const a = i / n * Math.PI * 2; p.push([r * Math.cos(a), y, RIM_Z + r * Math.sin(a)]); } return p; }
+function drawNet() {
+  ctx.globalAlpha = 0.85;
+  const top = ringPts(RIM_R, RIM_Y, 12), bot = ringPts(RIM_R * 0.6, RIM_Y - 0.45, 12);
+  for (let i = 0; i < 12; i++) {
+    line3([top[i], bot[(i + 1) % 12]], "#f2f2f2", 1.3);
+    line3([top[(i + 1) % 12], bot[i]], "#f2f2f2", 1.3);
+  }
+  line3(ringPts(RIM_R * 0.8, RIM_Y - 0.22, 12), "#f2f2f2", 1.3);
+  line3(bot, "#f2f2f2", 1.3);
+  ctx.globalAlpha = 1;
+  line3(ringPts(RIM_R, RIM_Y), "#ff6a1a", Math.max(3, F * 0.03 / (Math.hypot(RIM_Z - cam.z, 1) )));
+  line3([[0, RIM_Y, RIM_Z + RIM_R], [0, RIM_Y, BOARD_Z]], "#ff6a1a", 4);
+}
+
+function drawBallAt(sx, sy, r, spin) {
+  const g = ctx.createRadialGradient(sx - r * 0.35, sy - r * 0.4, r * 0.1, sx, sy, r);
+  g.addColorStop(0, "#ff9a4d"); g.addColorStop(0.6, "#e5651a"); g.addColorStop(1, "#8f3a0b");
+  ctx.save(); ctx.beginPath(); ctx.arc(sx, sy, r, 0, 7); ctx.fillStyle = g; ctx.fill(); ctx.clip();
+  ctx.translate(sx, sy); ctx.rotate(spin);
+  ctx.strokeStyle = "#2b1405"; ctx.lineWidth = Math.max(1, r * 0.06);
+  ctx.beginPath(); ctx.moveTo(-r, 0); ctx.lineTo(r, 0); ctx.moveTo(0, -r); ctx.lineTo(0, r);
+  ctx.moveTo(-r * 0.7, -r * 0.7); ctx.quadraticCurveTo(-r * 0.25, 0, -r * 0.7, r * 0.7);
+  ctx.moveTo(r * 0.7, -r * 0.7); ctx.quadraticCurveTo(r * 0.25, 0, r * 0.7, r * 0.7);
+  ctx.stroke(); ctx.restore();
+}
+function drawFlyingBall() {
+  if (ball.mode === "held") return;
+  const c = toCam(ball.x, ball.y, ball.z); if (c[2] < NEAR) return;
+  const p = proj(c); drawBallAt(p[0], p[1], Math.max(2, F * BALL_R / c[2]), ball.spin);
+}
+
+function power() { const t = chargeT % 2; return t < 1 ? t : 2 - t; }
+function idealPower() {
+  const rx = cam.x + Math.sin(cam.yaw) * 0.4, rz = cam.z + Math.cos(cam.yaw) * 0.4;
+  const th = Math.max(0.2, Math.min(1.45, cam.pitch + ARC));
+  const D = Math.hypot(0 - rx, RIM_Z - rz), dy = RIM_Y - RELEASE_Y;
+  const den = 2 * Math.cos(th) ** 2 * (D * Math.tan(th) - dy);
+  if (den <= 0) return null;
+  const v = Math.sqrt(G * D * D / den), p = (v - 5) / 10;
+  return p >= 0 && p <= 1 ? p : null;
+}
+
+function drawHand() {
+  if (ball.mode !== "held" || state === "menu") return;
+  const p = charging ? power() : 0;
+  const bx = W * 0.5 + W * 0.06, by = H * (1.02 - 0.2 * p), r = H * 0.15;
+  // 팔
+  ctx.fillStyle = "#c68a64";
+  ctx.beginPath(); ctx.moveTo(W * 0.28, H); ctx.lineTo(bx - r * 0.7, by + r * 0.2); ctx.lineTo(bx - r * 0.3, by + r * 0.6); ctx.lineTo(W * 0.38, H); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(W * 0.78, H); ctx.lineTo(bx + r * 0.7, by + r * 0.2); ctx.lineTo(bx + r * 0.3, by + r * 0.6); ctx.lineTo(W * 0.68, H); ctx.fill();
+  drawBallAt(bx, by, r, 0.3);
+  ctx.fillStyle = "#c68a64";
+  ctx.beginPath(); ctx.ellipse(bx - r * 0.75, by + r * 0.2, r * 0.25, r * 0.4, 0.5, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(bx + r * 0.75, by + r * 0.2, r * 0.25, r * 0.4, -0.5, 0, 7); ctx.fill();
+}
+
+function drawHUD() {
+  ctx.textAlign = "center";
+  // 조준점
+  ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(W / 2, H / 2, 8, 0, 7); ctx.moveTo(W / 2 - 14, H / 2); ctx.lineTo(W / 2 - 4, H / 2);
+  ctx.moveTo(W / 2 + 4, H / 2); ctx.lineTo(W / 2 + 14, H / 2); ctx.stroke();
+  // 상단 정보
+  ctx.fillStyle = "rgba(0,0,0,.45)"; ctx.fillRect(W / 2 - 150, 12, 300, 62);
+  ctx.fillStyle = "#fff"; ctx.font = "bold 34px system-ui"; ctx.fillText(score + " 점", W / 2 - 70, 56);
+  ctx.fillStyle = timeLeft < 10 ? "#ff5a4a" : "#ffd24a"; ctx.fillText(Math.ceil(timeLeft) + "초", W / 2 + 80, 56);
+  ctx.font = "16px system-ui"; ctx.fillStyle = "#fff"; ctx.textAlign = "left";
+  ctx.fillText(`성공 ${made}/${shots}   연속 ${streak}   최고 ${best}`, 16, 28);
+  ctx.fillText(`위치: 골대까지 ${Math.hypot(cam.x, RIM_Z - cam.z).toFixed(1)}m ${Math.hypot(cam.x, RIM_Z - cam.z) > 6.75 ? "(3점)" : "(2점)"}`, 16, 52);
+  ctx.textAlign = "center";
+  // 파워 바
+  const bw = Math.min(360, W * 0.5), bx = W / 2 - bw / 2, by = H - 34;
+  ctx.fillStyle = "rgba(0,0,0,.5)"; ctx.fillRect(bx - 3, by - 3, bw + 6, 20);
+  const p = charging ? power() : 0, gr = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+  gr.addColorStop(0, "#4ad66d"); gr.addColorStop(0.6, "#ffd24a"); gr.addColorStop(1, "#ff4a3a");
+  ctx.fillStyle = gr; ctx.fillRect(bx, by, bw * p, 14);
+  if (hint) { const ip = idealPower(); if (ip !== null) { ctx.fillStyle = "#fff"; ctx.fillRect(bx + bw * ip - 2, by - 6, 4, 26); } }
+  ctx.fillStyle = "#ddd"; ctx.font = "13px system-ui";
+  ctx.fillText("클릭/스페이스 꾹 → 파워 조절 → 놓으면 슛   |   WASD 이동   |   H 힌트 " + (hint ? "끄기" : "켜기"), W / 2, by - 12);
+  // 메시지
+  if (msgT > 0) {
+    ctx.globalAlpha = Math.min(1, msgT * 2); ctx.fillStyle = msgColor; ctx.font = "bold " + Math.round(H * 0.09) + "px system-ui";
+    ctx.strokeStyle = "rgba(0,0,0,.6)"; ctx.lineWidth = 6; ctx.strokeText(msg, W / 2, H * 0.3); ctx.fillText(msg, W / 2, H * 0.3); ctx.globalAlpha = 1;
+  }
+}
+
+function overlay(title, lines) {
+  ctx.fillStyle = "rgba(0,0,0,.65)"; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = "center"; ctx.fillStyle = "#ff9a4d"; ctx.font = "bold " + Math.round(H * 0.08) + "px system-ui";
+  ctx.fillText(title, W / 2, H * 0.32);
+  ctx.fillStyle = "#fff"; ctx.font = Math.round(H * 0.032) + "px system-ui";
+  lines.forEach((l, i) => ctx.fillText(l, W / 2, H * 0.43 + i * H * 0.05));
+}
+
+// ---------- 게임 로직 ----------
+function say(t, c = "#fff") { msg = t; msgT = 1.4; msgColor = c; }
+function lockPtr() { if (document.pointerLockElement !== cv) cv.requestPointerLock && cv.requestPointerLock(); }
+function startGame() {
+  ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+  state = "play"; timeLeft = GAME_TIME; score = made = shots = streak = 0; cam.x = 0; cam.z = 4; cam.yaw = 0; cam.pitch = 0.12;
+  ball.mode = "held"; charging = false; lockPtr();
+}
+function shoot() {
+  const pw = power(), v = 5 + pw * 10;
+  const rx = cam.x + Math.sin(cam.yaw) * 0.4, rz = cam.z + Math.cos(cam.yaw) * 0.4;
+  let yaw = cam.yaw;
+  let err = Math.atan2(0 - rx, RIM_Z - rz) - yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
+  if (Math.abs(err) < 0.05) yaw += err * 0.7;           // 약한 조준 보정
+  const th = Math.max(0.2, Math.min(1.45, cam.pitch + ARC));
+  Object.assign(ball, {
+    x: rx, y: RELEASE_Y, z: rz, mode: "flying", age: 0, scored: false, touched: false, spin: 0, wait: 0,
+    vx: Math.sin(yaw) * Math.cos(th) * v, vy: Math.sin(th) * v, vz: Math.cos(yaw) * Math.cos(th) * v,
+    shotFrom: Math.hypot(rx, RIM_Z - rz)
+  });
+  shots++; charging = false; beep(300, 0.08, "triangle");
+}
+
+function stepBall(dt) {
+  const px = ball.x, py = ball.y;
+  ball.vy -= G * dt; ball.x += ball.vx * dt; ball.y += ball.vy * dt; ball.z += ball.vz * dt;
+  ball.spin += (ball.vx + ball.vz) * dt * 2;
+  // 바닥
+  if (ball.y < BALL_R) {
+    ball.y = BALL_R;
+    if (Math.abs(ball.vy) > 1) beep(110, 0.12, "sine", 0.2);
+    ball.vy = ball.vy < -0.8 ? -ball.vy * 0.72 : 0; ball.vx *= 0.9; ball.vz *= 0.9;
+  }
+  // 벽
+  if (Math.abs(ball.x) > 13.8) { ball.x = Math.sign(ball.x) * 13.8; ball.vx *= -0.5; }
+  if (ball.z > 19.8) { ball.z = 19.8; ball.vz *= -0.5; }
+  if (ball.z < -13.8) { ball.z = -13.8; ball.vz *= -0.5; }
+  // 백보드
+  if (ball.vz > 0 && ball.z + BALL_R > BOARD_Z && ball.z < BOARD_Z + 0.2 && Math.abs(ball.x) < 0.95 && ball.y > 2.7 && ball.y < 4.05) {
+    ball.z = BOARD_Z - BALL_R; ball.vz *= -0.55; ball.touched = true; beep(220, 0.1, "square", 0.1);
+  }
+  // 림 (작은 구 32개로 근사)
+  const tube = 0.02;
+  for (let i = 0; i < 32; i++) {
+    const a = i / 32 * Math.PI * 2, cx = RIM_R * Math.cos(a), cz = RIM_Z + RIM_R * Math.sin(a);
+    const dx = ball.x - cx, dy = ball.y - RIM_Y, dz = ball.z - cz, d = Math.hypot(dx, dy, dz), min = BALL_R + tube;
+    if (d < min && d > 1e-6) {
+      const nx = dx / d, ny = dy / d, nz = dz / d, vn = ball.vx * nx + ball.vy * ny + ball.vz * nz;
+      ball.x = cx + nx * min; ball.y = RIM_Y + ny * min; ball.z = cz + nz * min;
+      if (vn < 0) {
+        ball.vx -= 1.55 * vn * nx; ball.vy -= 1.55 * vn * ny; ball.vz -= 1.55 * vn * nz;
+        ball.touched = true; if (-vn > 0.8) beep(520, 0.09, "square", 0.08);
+      }
+    }
+  }
+  // 득점 판정
+  const hd = Math.hypot(ball.x, ball.z - RIM_Z);
+  if (!ball.scored && py > RIM_Y && ball.y <= RIM_Y && ball.vy < 0 && hd < RIM_R - 0.04) {
+    ball.scored = true;
+    const pts = ball.shotFrom > 6.75 ? 3 : 2, swish = !ball.touched;
+    score += pts; made++; streak++;
+    if (streak >= 3) score += 1;
+    say(swish ? "SWISH! +" + pts : (pts === 3 ? "3점슛! +3" : "굿! +2"), swish ? "#7dff9a" : "#ffd24a");
+    if (streak >= 3) say((swish ? "SWISH! " : "굿! ") + streak + "연속 +" + (pts + 1), "#ff9a4d");
+    [660, 880, 1100].forEach((f, i) => setTimeout(() => beep(f, 0.12, "triangle", 0.12), i * 70));
+  }
+  if (ball.scored && ball.y < RIM_Y && ball.y > RIM_Y - 0.5 && hd < RIM_R + 0.05) { ball.vx *= 0.92; ball.vz *= 0.92; if (ball.vy < -3) ball.vy *= 0.97; }
+}
+
+function update(dt) {
+  msgT = Math.max(0, msgT - dt);
+  if (state !== "play") return;
+  // 이동
+  const sp = 4 * dt, fx = Math.sin(cam.yaw), fz = Math.cos(cam.yaw);
+  let mx = 0, mz = 0;
+  if (keys.KeyW) { mx += fx; mz += fz; } if (keys.KeyS) { mx -= fx; mz -= fz; }
+  if (keys.KeyD) { mx += fz; mz -= fx; } if (keys.KeyA) { mx -= fz; mz += fx; }
+  const ml = Math.hypot(mx, mz) || 1;
+  cam.x = Math.max(-7, Math.min(7, cam.x + mx / ml * sp));
+  cam.z = Math.max(1, Math.min(12, cam.z + mz / ml * sp));
+  if (keys.ArrowLeft) cam.yaw -= 1.6 * dt; if (keys.ArrowRight) cam.yaw += 1.6 * dt;
+  if (keys.ArrowUp) cam.pitch += 1.2 * dt; if (keys.ArrowDown) cam.pitch -= 1.2 * dt;
+  cam.pitch = Math.max(-0.5, Math.min(1.2, cam.pitch));
+  if (charging) chargeT += dt / 0.9;
+  if (timeLeft > 0) timeLeft -= dt;
+  if (ball.mode === "flying") {
+    ball.age += dt;
+    const n = 4; for (let i = 0; i < n; i++) stepBall(dt / n);
+    const speed = Math.hypot(ball.vx, ball.vy, ball.vz);
+    if ((ball.age > 0.8 && ball.y <= BALL_R + 0.02 && speed < 1.2) || ball.age > 6) {
+      if (!ball.scored) { streak = 0; say("아쉬워요!", "#ff7a6a"); }
+      ball.mode = "held";
+    }
+  }
+  if (timeLeft <= 0 && ball.mode === "held") {
+    state = "over"; charging = false;
+    if (score > best) { best = score; localStorage.bbBest = best; }
+    document.exitPointerLock && document.exitPointerLock();
+  }
+}
+
+function render() {
+  drawWorld(); drawShadow(); drawHoopBack();
+  const hoopFirst = Math.hypot(ball.x - cam.x, ball.z - cam.z) > Math.hypot(RIM_Z - cam.z, 0);
+  if (hoopFirst) { drawFlyingBall(); drawNet(); } else { drawNet(); drawFlyingBall(); }
+  drawHand();
+  if (state === "play") drawHUD();
+  if (state === "menu") overlay("🏀 1인칭 농구 슈팅", ["클릭해서 시작", "마우스: 조준  |  WASD: 이동", "클릭/스페이스를 꾹 눌러 파워를 모으고 놓으면 슛!", "하얀 막대가 적정 파워 (H로 끄기)  |  60초 안에 최대한 많이!"]);
+  if (state === "over") overlay("경기 종료", [`점수 ${score}점  (성공 ${made}/${shots}, 최고 ${best}점)`, "클릭해서 다시 시작"]);
+}
+
+// ---------- 입력 ----------
+addEventListener("mousemove", e => {
+  if (document.pointerLockElement !== cv || state !== "play") return;
+  cam.yaw += e.movementX * 0.002; cam.pitch = Math.max(-0.5, Math.min(1.2, cam.pitch - e.movementY * 0.002));
+});
+function pressFire() {
+  if (state !== "play") { if (state === "menu" || state === "over") startGame(); return; }
+  if (document.pointerLockElement !== cv) { lockPtr(); return; }
+  if (ball.mode === "held" && timeLeft > 0) { charging = true; chargeT = 0; }
+}
+function releaseFire() { if (charging && state === "play") shoot(); }
+cv.addEventListener("mousedown", e => { if (e.button === 0) pressFire(); });
+addEventListener("mouseup", e => { if (e.button === 0) releaseFire(); });
+addEventListener("keydown", e => {
+  if (e.repeat) return; keys[e.code] = true;
+  if (e.code === "Space") { e.preventDefault(); pressFire(); }
+  if (e.code === "KeyH") hint = !hint;
+});
+addEventListener("keyup", e => { keys[e.code] = false; if (e.code === "Space") releaseFire(); });
+
+// 디버그/테스트용 훅
+window.__bb = { cam, ball, get state() { return state; }, get score() { return score; }, shoot, startGame, setCharge: v => { chargeT = v; } };
+
+let last = performance.now();
+function loop(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  update(dt); render(); requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
