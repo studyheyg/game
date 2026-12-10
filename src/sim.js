@@ -24,6 +24,7 @@ export const SHOTMOVES = {
 };
 export const STEPBACK = { contestMul: 0.8 };
 export const UNLIMITED = { 1: true };         // 제한 없는 기술: 크로스오버
+export const RESET_WAIT = 1.0;   // 공격 실패/공 뺏김 후 다음 공격까지 대기(초)
 export const TECH_USES = 1;                     // 드리블 기술 3종 + 스텝백/페이드어웨이: 한 번의 공격(포제션)당 각 기술 사용 횟수
 export const freshUsed = () => ({ 1: 0, 2: 0, 3: 0, stepback: 0, fade: 0 });
 export const FADE = { dur: 0.5, speed: 2.6, jump: 0.38, contestMul: 0.45 };
@@ -100,7 +101,7 @@ function doSteal(s, i) {
   if (foe.move) base = 0.1; else if (foe.layup || foe.shotMove || foe.fade) base = 0.05; else if (foe.charging) base = 0.3;
   const chance = dd < DEFENSE.stealReach && front ? base * clamp(1.35 - dd, 0.35, 1) : 0;
   if (s.rnd() < chance) {
-    s.events.push({ type: "steal", who: i }); s.phase = "reset"; s.resetT = 0.9; s.nextOff = s.mode === "alternate" ? i : 0;
+    s.events.push({ type: "steal", who: i }); s.phase = "reset"; s.resetT = RESET_WAIT; s.nextOff = s.mode === "alternate" ? i : 0;
     b.mode = "loose"; b.vx = 0; b.vy = 2; b.vz = 0;
   } else s.events.push({ type: "whiff", who: i });
 }
@@ -325,10 +326,10 @@ export function step(s, cmds, dt) {
     b.age += dt;
     for (let i = 0; i < 4; i++) stepBall(s, dt / 4);
     const speed = Math.hypot(b.vx, b.vy, b.vz);
-    if (s.phase === "live" && ((b.age > 0.8 && b.y <= C.BALL_R + 0.02 && speed < 1.2) || b.age > 6)) {
+    if (s.phase === "live" && ((b.scored && b.y < C.RIM_Y - 0.6) || (b.age > 0.4 && b.y <= C.BALL_R + 0.02) || b.age > 2.5)) {   // 득점 후 공이 네트를 빠져나오거나, 바닥에 닿거나, 2.5초 지나면 공격 종료
       if (!b.scored && !b.blocked) s.events.push({ type: "miss", who: b.shooter });
       s.nextOff = s.mode === "alternate" ? 1 - s.offense : 0;
-      s.phase = "reset"; s.resetT = 0.6;
+      s.phase = "reset"; s.resetT = RESET_WAIT;
     }
   }
   // --- 진행 ---
