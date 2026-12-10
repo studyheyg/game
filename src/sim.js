@@ -324,9 +324,10 @@ export function step(s, cmds, dt) {
     b.x = p.x + rx * ox + fx * of_; b.z = p.z + rz * ox + fz * of_; b.y = y; b.vx = b.vy = b.vz = 0;
   } else {
     b.age += dt;
-    for (let i = 0; i < 4; i++) stepBall(s, dt / 4);
+    let floor = false;
+    for (let i = 0; i < 4; i++) { stepBall(s, dt / 4); if (b.y <= C.BALL_R + 1e-6) floor = true; }   // 서브스텝 중 바닥 접촉 감지(튕겨 올라가도 놓치지 않음)
     const speed = Math.hypot(b.vx, b.vy, b.vz);
-    if (s.phase === "live" && ((b.scored && b.y < C.RIM_Y - 0.6) || (b.age > 0.4 && b.y <= C.BALL_R + 0.02) || b.age > 2.5)) {   // 득점 후 공이 네트를 빠져나오거나, 바닥에 닿거나, 2.5초 지나면 공격 종료
+    if (s.phase === "live" && ((b.scored && b.y < C.RIM_Y - 0.6) || (b.age > 0.4 && floor) || b.age > 2.5)) {   // 득점 후 공이 네트를 빠져나오거나, 바닥에 닿거나, 2.5초 지나면 공격 종료
       if (!b.scored && !b.blocked) s.events.push({ type: "miss", who: b.shooter });
       s.nextOff = s.mode === "alternate" ? 1 - s.offense : 0;
       s.phase = "reset"; s.resetT = RESET_WAIT;
