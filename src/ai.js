@@ -53,7 +53,7 @@ function newPlan(ai, me) {
   const r = ai.rnd(), type = r < 0.4 ? "layup" : r < 0.72 ? "mid" : "three";
   const dist = type === "layup" ? 3.3 : type === "mid" ? 5.2 : 7.1;
   const x = (ai.rnd() * 2 - 1) * (type === "layup" ? 1.4 : type === "mid" ? 3.2 : 4.5), zOff = Math.sqrt(Math.max(1, dist * dist - x * x));
-  return { type, spot: [x, Math.max(C.COURT.zMin, C.RIM_Z - zOff)], t: 0, moveCd: 0.8 + ai.rnd(), stepback: type !== "layup" && ai.rnd() < 0.35, fade: ai.rnd() < 0.22, sbDone: false, target: null };
+  return { type, spot: [x, Math.max(C.COURT.zMin, C.RIM_Z - zOff)], t: 0, moveCd: 0.8 + ai.rnd(), pre: type === "layup" ? null : ai.rnd() < 0.35 ? "stepback" : ai.rnd() < 0.35 ? "fade" : null, preDone: false, target: null };
 }
 function offense(ai, s, idx, dt) {
   const me = s.players[idx], foe = s.players[1 - idx], cmd = emptyCmd(), b = s.ball;
@@ -68,14 +68,14 @@ function offense(ai, s, idx, dt) {
   // 차지 중: 목표 파워에 도달하면 놓는다
   if (me.charging) {
     cmd.fire = me.chargeT < o.target;
-    if (!cmd.fire && o.fade) cmd.fade = true;
     return cmd;
   }
   // 이동 + 드리블 기술로 수비 흔들기
   const dx = o.spot[0] - me.x, dz = o.spot[1] - me.z, dist = Math.hypot(dx, dz), arrived = dist < 0.4 || o.t > 6;
   if (!arrived) {
     const [mx, mz] = toLocal(me, dx / dist, dz / dist); cmd.mx = mx; cmd.mz = mz; cmd.sprint = dist > 3;
-    if (dd < 2.4 && o.moveCd <= 0 && !me.move && ai.rnd() < 1.5 * dt) { cmd.move = 1 + Math.floor(ai.rnd() * 3); o.moveCd = 1.0 + ai.rnd() * 1.2; }
+    const avail = [1, 2, 3].filter(k => me.used[k] < 1);                // 드리블 기술은 공격당 종류별 1회 → 남은 것 중에서 고름
+    if (avail.length && dd < 2.4 && o.moveCd <= 0 && !me.move && ai.rnd() < 1.5 * dt) { cmd.move = avail[Math.floor(ai.rnd() * avail.length)]; o.moveCd = 1.0 + ai.rnd() * 1.2; }
     return cmd;
   }
   // 도착: 슛 실행
@@ -84,7 +84,7 @@ function offense(ai, s, idx, dt) {
     else { const [mx, mz] = toLocal(me, -me.x, C.RIM_Z - me.z); cmd.mx = mx; cmd.mz = mz; }
     return cmd;
   }
-  if (o.stepback && !o.sbDone) { o.sbDone = true; cmd.stepback = true; return cmd; }
+  if (o.pre && !o.preDone) { o.preDone = true; if (me.used[o.pre] < 1) { cmd[o.pre] = true; return cmd; } }    // 스텝백/페이드어웨이 준비 동작 → 끝나면 슛
   const ip = idealPower(s, idx);
   if (ip === null) { o.type = "layup"; o.spot = [0, C.RIM_Z - 3.3]; o.t = 0; return cmd; }   // 이 거리에선 못 던짐 → 안쪽으로
   o.target = Math.max(0.05, ip + (ai.rnd() - 0.5) * 0.04);                                  // 타이밍 오차 ±0.02

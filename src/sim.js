@@ -17,7 +17,14 @@ export const MOVES = {
   2: { name: "behind", dur: 0.62, side: 3.0, fwd: 2.2, ankle: 0.45, delay: 0.30, swAt: 0.62, ankleAt: 0.30 },
   3: { name: "between", dur: 0.66, side: 2.2, fwd: 3.0, ankle: 0.50, delay: 0.28, swAt: 0.55, ankleAt: 0.28 }
 };
-export const STEPBACK = { dur: 0.30, speed: 5.0, kindWindow: 2.0, contestMul: 0.8 };
+// 슛 기술(스텝백/페이드어웨이): 준비 동작(텀, delay 비율) 후 동작 → 이어서 슛 타임(window초) 동안 그 기술의 슛으로 인정
+export const SHOTMOVES = {
+  stepback: { dur: 0.55, delay: 0.25, speed: 5.0, window: 2.0 },
+  fade: { dur: 0.50, delay: 0.20, speed: 1.6, window: 2.0 }
+};
+export const STEPBACK = { contestMul: 0.8 };
+export const TECH_USES = 1;                     // 드리블 기술 3종 + 스텝백/페이드어웨이: 한 번의 공격(포제션)당 각 기술 사용 횟수
+export const freshUsed = () => ({ 1: 0, 2: 0, 3: 0, stepback: 0, fade: 0 });
 export const FADE = { dur: 0.5, speed: 2.6, jump: 0.38, contestMul: 0.45 };
 export const DEFENSE = { stealDur: 0.4, stealHit: 0.12, stealReach: 1.25, blockDur: 0.55, blockJump: 0.45, blockWin: [0.1, 0.48] };
 export const LAYUP = { dur: 0.8, release: 0.58, maxDist: 4.3, minDist: 1.0 };
@@ -27,7 +34,7 @@ const newPlayer = () => ({
   charging: false, chargeT: 0, wasFire: false,
   hand: 1, move: null, moveCd: 0, wasMove: 0,
   layup: null, wasLayup: false, jumpY: 0, stun: 0, release: 0,
-  shotMove: null, shotKind: null, kindT: 0, wasStep: false, fade: null,
+  shotMove: null, shotKind: null, kindT: 0, wasStep: false, wasFade: false, fade: null, used: freshUsed(),
   steal: null, stealCd: 0, wasSteal: false, block: null, blockCd: 0, wasBlock: false
 });
 
@@ -50,8 +57,8 @@ export function createState(seed = 1, mode = "offense") {
 export function setupPossession(s, off) {
   s.offense = off; s.phase = "live";
   const a = s.players[off], d = s.players[1 - off];
-  Object.assign(a, { x: 0, z: 5.8, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0, steal: null, block: null, stealCd: 0, blockCd: 0 });
-  Object.assign(d, { x: 0, z: 7.3, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0, steal: null, block: null, stealCd: 0, blockCd: 0 });
+  Object.assign(a, { x: 0, z: 5.8, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0, steal: null, block: null, stealCd: 0, blockCd: 0, used: freshUsed() });
+  Object.assign(d, { x: 0, z: 7.3, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0, steal: null, block: null, stealCd: 0, blockCd: 0, used: freshUsed() });
   a.yaw = 0; d.yaw = Math.PI;
   Object.assign(s.ball, { mode: "held", holder: off, scored: false, touched: false, age: 0 });
   s.stealCd = 1.0;
@@ -107,6 +114,7 @@ function shoot(s, i, fade) {
   const front = dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw) > 0;
   let contest = front ? clamp(1 - (dd - 0.5) / 2, 0, 1) : 0;
   const stepback = p.shotKind === "stepback" && p.kindT > 0, kind = fade ? "fade" : stepback ? "stepback" : "shot";
+  p.shotMove = null;                                              // 동작 중에 놓으면 그 자리에서 슛
   if (stepback) contest *= STEPBACK.contestMul;
   if (fade) { contest *= FADE.contestMul; yaw += (s.rnd() - 0.5) * 0.05; v += (s.rnd() - 0.5) * 0.6; }   // 페이드어웨이: 수비 영향↓ 대신 기본 오차↑
   yaw += (s.rnd() - 0.5) * 0.07 * contest; v += (s.rnd() - 0.5) * 1.0 * contest;
@@ -126,7 +134,8 @@ function shoot(s, i, fade) {
 function startMove(s, i, type) {
   const p = s.players[i], spec = MOVES[type];
   p.move = { type, t: 0, dur: spec.dur, sgn: -p.hand, sw: false, ank: spec.ankleAt <= 0 };    // 새 손 쪽으로 이동
-  s.events.push({ type: "move", move: type, who: i });
+  p.used[type]++;
+  s.events.push({ type: "move", move: type, name: TECH_NAME[type], who: i });
   if (p.move.ank) ankleCheck(s, i);
 }
 // 수비수가 반대로 쏠려 있으면 발목 꺾기 (텀이 있는 기술은 실제로 치고 나가는 시점에 판정)
@@ -144,13 +153,15 @@ function moveVelocity(p) {
   return [rx * sg + fx * fw, rz * sg + fz * fw];
 }
 
-// ---------- 스텝백 ----------
-function startStepback(s, i) {
-  const p = s.players[i], d = s.players[1 - i], [ax, az] = awayFrom(p, d);
-  p.shotMove = { t: 0, dur: STEPBACK.dur, ax, az }; p.move = null;
-  s.events.push({ type: "stepback", who: i });
+// ---------- 슛 기술: 스텝백 / 페이드어웨이 (준비 동작 → 슛 타임) ----------
+const TECH_NAME = { 1: "크로스오버", 2: "비하인드 백", 3: "비트윈 더 레그", stepback: "스텝백", fade: "페이드어웨이" };
+function startShotMove(s, i, kind) {
+  const p = s.players[i], d = s.players[1 - i], spec = SHOTMOVES[kind], [ax, az] = awayFrom(p, d);
+  p.shotMove = { kind, t: 0, dur: spec.dur, delay: spec.delay, ax, az }; p.move = null;
+  p.shotKind = kind; p.kindT = spec.dur + spec.window; p.used[kind]++;
+  s.events.push({ type: "move", move: kind, name: TECH_NAME[kind], who: i });
   const dd = Math.hypot(d.x - p.x, d.z - p.z);
-  if (dd < 1.8 && s.rnd() < 0.3 * clamp(1.5 - dd / 1.2, 0, 1)) { d.stun = 0.7; s.events.push({ type: "ankle", who: 1 - i }); }
+  if (kind === "stepback" && dd < 1.8 && s.rnd() < 0.3 * clamp(1.5 - dd / 1.2, 0, 1)) { d.stun = 0.7; s.events.push({ type: "ankle", who: 1 - i }); }
 }
 
 // ---------- 레이업 ----------
@@ -231,10 +242,14 @@ export function step(s, cmds, dt) {
 
     if (holding && c.layup && !p.wasLayup && !p.layup && !p.charging && !p.shotMove && !p.fade && dRim <= LAYUP.maxDist && dRim >= LAYUP.minDist) startLayup(s, i);
     p.wasLayup = !!c.layup;
-    if (holding && c.move && c.move !== p.wasMove && MOVES[c.move] && !p.layup && !p.charging && !p.move && !p.shotMove && !p.fade && p.moveCd <= 0) startMove(s, i, c.move);
+    const free = holding && !p.layup && !p.charging && !p.move && !p.shotMove && !p.fade && p.moveCd <= 0;
+    const tryTech = (key, start) => { if (p.used[key] >= TECH_USES) s.events.push({ type: "denied", who: i, name: TECH_NAME[key] }); else start(); };   // 공격 한 번에 기술당 1회
+    if (free && c.move && c.move !== p.wasMove && MOVES[c.move]) tryTech(c.move, () => startMove(s, i, c.move));
     p.wasMove = c.move || 0;
-    if (holding && c.stepback && !p.wasStep && !p.layup && !p.charging && !p.move && !p.shotMove && !p.fade && p.moveCd <= 0 && dRim > 1.5) startStepback(s, i);
+    if (free && c.stepback && !p.wasStep && dRim > 1.5) tryTech("stepback", () => startShotMove(s, i, "stepback"));
     p.wasStep = !!c.stepback;
+    if (free && c.fade && !p.wasFade && dRim > 1.5) tryTech("fade", () => startShotMove(s, i, "fade"));
+    p.wasFade = !!c.fade;
 
     // 수비 액션: 스틸(손 뻗기) / 블락(점프)
     const defending = i !== s.offense && s.phase === "live";
@@ -257,10 +272,10 @@ export function step(s, cmds, dt) {
       const ml = Math.hypot(c.mx, c.mz) || 1, k = Math.min(1, ml);
       const sp = (c.sprint ? 5.2 : 3.8) * (p.charging ? 0.3 : 1) * (s.phase === "reset" ? 0.2 : 1) * (p.stun > 0 ? 0.1 : 1) * (p.steal ? 0.5 : 1);
       let tx = (rx * c.mx + fx * c.mz) / ml * sp * k, tz = (rz * c.mx + fz * c.mz) / ml * sp * k, rate = 10;
-      if (p.shotMove) {                                              // 스텝백: 수비 반대쪽으로 뒤로 물러남
-        const m = p.shotMove, bell = Math.sin(Math.PI * Math.min(1, m.t / m.dur));
-        tx = m.ax * STEPBACK.speed * bell + tx * 0.2; tz = m.az * STEPBACK.speed * bell + tz * 0.2; rate = 18; m.t += dt;
-        if (m.t >= m.dur) { p.shotMove = null; p.moveCd = 0.05; p.shotKind = "stepback"; p.kindT = STEPBACK.kindWindow; p.wasFire = false; }
+      if (p.shotMove) {                                              // 준비 동작(텀) 후 스텝백은 수비 반대쪽으로 물러나고, 페이드어웨이는 몸을 젖힘
+        const m = p.shotMove, spec = SHOTMOVES[m.kind], u = Math.min(1, m.t / m.dur), bell = Math.sin(Math.PI * clamp((u - m.delay) / (1 - m.delay), 0, 1));
+        tx = m.ax * spec.speed * bell + tx * 0.2; tz = m.az * spec.speed * bell + tz * 0.2; rate = 18; m.t += dt;
+        if (m.t >= m.dur) { p.shotMove = null; p.moveCd = 0.05; p.kindT = Math.max(p.kindT, spec.window); if (!p.charging) p.wasFire = false; }
       } else if (p.fade) {                                           // 페이드어웨이: 점프하며 뒤로 밀려남
         const f = p.fade, u = Math.min(1, f.t / FADE.dur), bell = Math.sin(Math.PI * u);
         tx = f.ax * FADE.speed * bell; tz = f.az * FADE.speed * bell; rate = 14; f.t += dt; p.jumpY = FADE.jump * bell;
@@ -277,11 +292,11 @@ export function step(s, cmds, dt) {
       p.vx += (tx - p.vx) * a; p.vz += (tz - p.vz) * a;
       p.x = clamp(p.x + p.vx * dt, C.COURT.xMin, C.COURT.xMax); p.z = clamp(p.z + p.vz * dt, C.COURT.zMin, C.COURT.zMax);
       // 슛 차지
-      if (holding && c.fire && !p.charging && !p.wasFire && !p.layup && !p.shotMove) { p.charging = true; p.chargeT = 0; if (p.move) { p.move = null; } }
+      if (holding && c.fire && !p.charging && !p.wasFire && !p.layup) { p.charging = true; p.chargeT = 0; if (p.move) { p.move = null; } }
       if (p.charging) {
         if (!holding) p.charging = false;
         else if (c.fire) p.chargeT += dt / 0.9;
-        else shoot(s, i, !!c.fade);
+        else shoot(s, i, p.shotKind === "fade" && p.kindT > 0);
       }
     }
     p.wasFire = c.fire;
@@ -303,6 +318,7 @@ export function step(s, cmds, dt) {
     if (b.dribPhase < prev && !p.move) s.events.push({ type: "dribble" });
     let ox = 0.32 * p.hand, of_ = 0.55, y = 0.12 + 0.95 * Math.pow(Math.abs(Math.sin(Math.PI * b.dribPhase)), 0.8);
     if (p.charging) { ox = 0.1; of_ = 0.35; y = 1.7; }
+    else if (p.shotMove && p.shotMove.t / p.shotMove.dur > p.shotMove.delay) { ox = 0.1; of_ = 0.35; y = 1.35; }   // 슛 자세로 공을 가슴 앞에
     b.x = p.x + rx * ox + fx * of_; b.z = p.z + rz * ox + fz * of_; b.y = y; b.vx = b.vy = b.vz = 0;
   } else {
     b.age += dt;

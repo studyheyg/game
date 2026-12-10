@@ -108,9 +108,12 @@ function behindBody(u, h0) {
   return [h0 * 0.5 * Math.sin(phi), 0.95 + 0.12 * Math.sin(Math.PI * a), 0.55 * Math.cos(phi) - 0.14];
 }
 // 비트윈 더 레그/비하인드 백을 쓰는 "텀" 동안 카메라가 잠깐 3인칭으로 빠졌다가 돌아오는 정도 (0~1)
-function moveTP(m) {
-  if (!m || (m.type !== 2 && m.type !== 3)) return 0;
-  const u = Math.min(1, m.t / m.dur); return sstep((u - 0.04) / 0.16) * (1 - sstep((u - 0.8) / 0.2));
+function moveTP(p) {
+  let u = null;
+  if (p.move && (p.move.type === 2 || p.move.type === 3)) u = p.move.t / p.move.dur;
+  else if (p.shotMove) u = p.shotMove.t / p.shotMove.dur;                  // 스텝백/페이드어웨이도 동일
+  if (u === null) return 0;
+  u = Math.min(1, u); return sstep((u - 0.04) / 0.16) * (1 - sstep((u - 0.8) / 0.2));
 }
 
 // 이 화면의 플레이어가 보는 공/손 위치(카메라 좌표). 시뮬 상태에서 파생되는 연출 전용 값.
@@ -121,8 +124,8 @@ function viewmodel(s, viewer, skipMove = false) {
   if (holder) {
     const bounce = Math.pow(Math.abs(Math.sin(Math.PI * b.dribPhase)), 0.8);
     let h = p.hand, bp;
-    if (p.shotMove) {                                                // 스텝백: 공을 가슴으로 끌어당김
-      const u = Math.min(1, p.shotMove.t / p.shotMove.dur); bp = V(0.1 + 0.2 * h * (1 - u), -0.55 + 0.4 * sstep(u), -0.7 + 0.15 * u); out.both = true;
+    if (p.shotMove && !skipMove) {                                   // 스텝백/페이드어웨이: 3인칭 연출 → 시뮬의 공 위치를 그대로 사용
+      out.world = true; out.restHands = true; out.ball = new THREE.Vector3(-b.x, b.y, b.z); return out;
     } else if (p.layup) {
       const u = Math.min(1, p.layup.t / 0.46);                       // 공을 위로 들어올림
       bp = V(0.12, -0.45 + 1.0 * sstep(u), -0.55 - 0.15 * u); out.both = true;
@@ -223,7 +226,11 @@ export function createView(canvas) {
       else { lg.rotation.x = 0.5 * sn; rg.rotation.x = -0.5 * sn; }
       if (p.move.type !== 3) rig.rotation.z = -0.12 * sg * sn;
     }
-    if (p.shotMove) { const u = Math.min(1, p.shotMove.t / p.shotMove.dur), sn = Math.sin(Math.PI * u); lg.rotation.x = 0.6 * sn; rg.rotation.x = -0.6 * sn; m.rotation.x = -0.1 * sn; }
+    if (p.shotMove) {                                                                               // 준비 동작(텀) → 스텝백은 몸을 낮췄다 뒤로 / 페이드어웨이는 몸을 젖히고 무릎을 듦
+      const sm = p.shotMove, u = Math.min(1, sm.t / sm.dur), pre = sstep(u / sm.delay) * (1 - sstep((u - sm.delay) / 0.4)), go = Math.sin(Math.PI * Math.min(1, Math.max(0, (u - sm.delay) / (1 - sm.delay))));
+      if (sm.kind === "stepback") { m.rotation.x = 0.12 * pre; lg.rotation.x = 0.6 * go; rg.rotation.x = -0.6 * go; }
+      else { m.rotation.x = -0.32 * sstep(u / 0.6); rg.rotation.x = -0.75 * sstep(u / 0.6); lg.rotation.x = 0.3 * sstep(u / 0.6); }
+    }
     if (p.fade) { const sn = Math.sin(Math.PI * Math.min(1, p.fade.t / 0.5)); rg.rotation.x = -0.7 * sn; lg.rotation.x = 0.35 * sn; m.rotation.x = -0.28 * sn; }
     if (p.block) { const sn = Math.sin(Math.PI * Math.min(1, p.block.t / 0.55)); lg.rotation.x = 0.35 * sn; rg.rotation.x = 0.2 * sn; }
     if (p.layup && p.jumpY > 0) { rg.rotation.x = -1.25; lg.rotation.x = 0.3; }                   // 점프: 오른 무릎을 들어올림
@@ -236,6 +243,7 @@ export function createView(canvas) {
     let x = -Math.PI * 0.35, z = 0.5, xr = null;
     if (p.block) { x = -Math.PI * 0.97; z = 0.15; }                                               // 블락: 양팔 위로
     else if (p.charging || p.layup || p.release > 0 || p.fade) { x = -Math.PI * 0.85; z = 0.2; } // 슛 동작: 팔 위로
+    else if (p.shotMove) { x = -Math.PI * 0.5; z = 0.3; }                                          // 슛 자세 준비: 공을 가슴 앞에
     else if (near && shooting) { x = -Math.PI * 0.9; z = 0.15; }                                  // 수비: 슛 방해
     else if (s.ball.mode === "held" && s.ball.holder === s.players.indexOf(p)) { x = -Math.PI * 0.25; z = 0.3; xr = -Math.PI * 0.5; }  // 드리블
     aR.rotation.x = xr ?? x; aR.rotation.z = z; aL.rotation.x = x; aL.rotation.z = -z;
@@ -248,20 +256,19 @@ export function createView(canvas) {
       const me = s.players[viewer], other = s.players[1 - viewer], sp = Math.hypot(me.vx, me.vz);
       const bob = Math.sin(s.t * 9) * Math.min(1, sp / 4) * 0.025;
       let roll = 0, shift = 0, dip = 0, pitchAdd = 0;
-      const tp = moveTP(me.move);
+      const tp = moveTP(me);
       if (me.move) {
         const mv = me.move, u = Math.min(1, mv.t / mv.dur), sn = Math.sin(Math.PI * u), sg = mv.sgn, h0 = mv.sw ? -me.hand : me.hand;
         roll = -sg * 0.07 * sn; shift = sg * 0.12 * sn; dip = -0.07 * sn;
         if (mv.type !== 1) { roll = 0; shift = 0; dip = 0; }               // 비하인드 백/비트윈 더 레그는 3인칭 카메라로 연출
       }
-      if (me.shotMove) { const u = Math.min(1, me.shotMove.t / me.shotMove.dur), sn = Math.sin(Math.PI * u); dip = -0.06 * sn; pitchAdd = 0.05 * sn; }
       if (me.block) { const sn = Math.sin(Math.PI * Math.min(1, me.block.t / 0.55)); pitchAdd = 0.12 * sn; }
       if (me.fade) { const u = Math.min(1, me.fade.t / 0.5), sn = Math.sin(Math.PI * u); pitchAdd = 0.22 * sn; roll = 0.04 * sn; }   // 뒤로 젖혀지는 시선
       camera.position.set(-me.x, C.EYE + bob + me.jumpY, me.z); camera.rotation.set(me.pitch + pitchAdd, Math.PI - me.yaw, roll);
       camera.translateX(-shift); camera.translateY(dip);                       // (x 미러링 때문에 부호 반전)
       if (tp > 0) {                                                            // 잠깐 3인칭: 플레이어 뒤쪽 위에서 몸 전체와 공의 이동을 보여줌
-        const h0 = me.move.sw ? -me.hand : me.hand, fpPos = camera.position.clone(), fpQ = camera.quaternion.clone();
-        camera.position.copy(bodyToThree(me, 1.2 * h0, 1.3, -2.3)); camera.lookAt(bodyToThree(me, 0, 0.8, 0.3));
+        const h0 = me.move ? (me.move.sw ? -me.hand : me.hand) : me.hand, fpPos = camera.position.clone(), fpQ = camera.quaternion.clone();
+        camera.position.copy(bodyToThree(me, 1.2 * h0, 1.3, me.shotMove ? -2.7 : -2.3)); camera.lookAt(bodyToThree(me, 0, 0.8, 0.3));
         const tpPos = camera.position.clone(), tpQ = camera.quaternion.clone();
         camera.position.copy(fpPos).lerp(tpPos, tp); camera.quaternion.copy(fpQ).slerp(tpQ, tp);
       }
@@ -275,9 +282,12 @@ export function createView(canvas) {
       mine.position.set(-me.x, 0, me.z); mine.rotation.y = -me.yaw; animateBody(mine, me, s);
       if (showBody) {
         stance(mine, me, other, s);
-        const mv = me.move, u = Math.min(1, mv.t / mv.dur), h0 = mv.sw ? -me.hand : me.hand, [aR, aL] = mine.userData.arms, push = h0 > 0 ? aR : aL, recv = h0 > 0 ? aL : aR;
+        const mv = me.move, [aR, aL] = mine.userData.arms;
+        if (mv) {
+        const u = Math.min(1, mv.t / mv.dur), h0 = mv.sw ? -me.hand : me.hand, push = h0 > 0 ? aR : aL, recv = h0 > 0 ? aL : aR;
         if (mv.type === 3) { push.rotation.x = -0.4; recv.rotation.x = 0.3 + 0.6 * Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.35) / 0.35))); }   // 한 손으로 내리치고 반대 손은 뒤에서 받음
         else { const sw = Math.sin(Math.PI * Math.min(1, Math.max(0, (u - 0.25) / 0.45))); push.rotation.x = -0.25 + 1.0 * sw; recv.rotation.x = -0.4 - 0.3 * sw; }  // 공을 든 팔이 등 뒤로
+        }
       }
       theirs.userData.head.visible = true; theirs.userData.arms.forEach(a => (a.visible = true));
       theirs.position.set(-other.x, 0, other.z); theirs.rotation.y = -other.yaw; animateBody(theirs, other, s); stance(theirs, other, me, s);

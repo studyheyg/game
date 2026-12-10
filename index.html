@@ -10,6 +10,15 @@
   #hud{position:fixed;inset:0;pointer-events:none}
   #top{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.45);padding:6px 28px;text-align:center;font-size:34px;font-weight:700;display:flex;gap:24px;align-items:center}
   #role{position:absolute;top:84px;left:50%;transform:translateX(-50%);font-size:18px;font-weight:700;text-shadow:0 1px 4px #000}
+  #caption{position:absolute;top:56%;width:100%;text-align:center;font-size:clamp(30px,7.5vh,72px);font-weight:900;font-style:italic;letter-spacing:.04em;opacity:0;text-shadow:0 0 10px rgba(0,0,0,.9),3px 3px 0 rgba(0,0,0,.6)}
+  #caption.mine{color:#fff;-webkit-text-stroke:2px #e5651a;paint-order:stroke fill}
+  #caption.foe{color:#ff9a9a;font-size:clamp(20px,4.5vh,44px)}
+  #shotwin{display:none;position:absolute;top:68%;left:50%;transform:translateX(-50%);text-align:center;font-weight:800;font-size:clamp(16px,3vh,26px);color:#ffd24a;text-shadow:0 1px 4px #000}
+  #shotwin_b{width:260px;height:8px;margin:6px auto 0;background:rgba(0,0,0,.55);border-radius:4px;overflow:hidden}
+  #shotwin_f{height:100%;width:100%;background:#ffd24a}
+  #tech{position:absolute;left:14px;bottom:18px;display:flex;flex-direction:column;gap:4px;font-size:13px}
+  #tech span{background:rgba(0,0,0,.5);padding:3px 10px;border-radius:6px;border-left:4px solid #ffd24a}
+  #tech span.used{opacity:.4;text-decoration:line-through;border-left-color:#777}
   #dist{position:absolute;top:14px;left:16px;font-size:15px;text-shadow:0 1px 3px #000}
   #cross{position:absolute;left:50%;top:50%;width:16px;height:16px;margin:-8px;border:2px solid rgba(255,255,255,.85);border-radius:50%}
   #bar{position:absolute;bottom:34px;left:50%;width:min(360px,50vw);transform:translateX(-50%);height:14px;background:rgba(0,0,0,.5);outline:3px solid rgba(0,0,0,.5)}
@@ -31,6 +40,9 @@
 <div id="hud">
   <div id="top"><span id="score">0</span><span id="sep" style="display:none">:</span><span id="score2" style="display:none">0</span><span id="time" style="color:#ffd24a">90초</span></div>
   <div id="role"></div>
+  <div id="caption"></div>
+  <div id="shotwin"><div id="shotwin_t"></div><div id="shotwin_b"><div id="shotwin_f"></div></div></div>
+  <div id="tech"><span id="t_1">Q 크로스오버</span><span id="t_2">E 비하인드 백</span><span id="t_3">R 비트윈 더 레그</span><span id="t_stepback">Z 스텝백</span><span id="t_fade">X 페이드어웨이</span></div>
   <div id="dist"></div><div id="cross"></div><div id="msg"></div>
   <div id="help">마우스 조준 · WASD 이동 · Shift 달리기 · 클릭/스페이스 꾹 → 놓으면 슛 · H 힌트<br>Q 크로스오버 · E 비하인드 백 · R 비트윈 더 레그 · F/우클릭 레이업 · Z 스텝백 · X 누른 채 슛 = 페이드어웨이</div>
   <div id="bar"><div id="fill"></div><div id="ideal"></div></div>

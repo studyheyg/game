@@ -1,5 +1,5 @@
 import * as C from "./const.js";
-import { createState, step, power, idealPower, setupPossession } from "./sim.js";
+import { createState, step, power, idealPower, setupPossession, SHOTMOVES, TECH_USES } from "./sim.js";
 import { createAI, think } from "./ai.js";
 import { createInput } from "./input.js";
 import { createView } from "./view.js";
@@ -15,6 +15,8 @@ const bestOf = m => +(localStorage["bb1v1Best_" + m] || 0);
 
 // 오디오
 let ac; const beep = (f, d = 0.1, type = "sine", v = 0.12) => { if (!ac) return; const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.value = f; g.gain.value = v; g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + d); o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + d); };
+let capT = 0;
+function caption(t, mine = true) { const c = $("caption"); c.textContent = t; c.className = mine ? "mine" : "foe"; c.style.opacity = 1; capT = 1.5; }
 function say(t, c = "#fff") { const m = $("msg"); m.textContent = t; m.style.color = c; m.style.opacity = 1; msgT = 1.4; }
 const fanfare = () => [660, 880, 1100].forEach((f, i) => setTimeout(() => beep(f, 0.12, "triangle"), i * 70));
 
@@ -26,8 +28,8 @@ function handleEvents() {
     else if (e.type === "dribble") beep(90, 0.07, "sine", 0.15);
     else if (e.type === "rim") beep(520, 0.09, "square", 0.08);
     else if (e.type === "board") beep(220, 0.1, "square", 0.1);
-    else if (e.type === "move") beep(e.move === 3 ? 240 : e.move === 2 ? 200 : 280, 0.14, "sawtooth", 0.05);
-    else if (e.type === "stepback") beep(170, 0.16, "sawtooth", 0.06);
+    else if (e.type === "move") { caption(mine ? e.name : `AI · ${e.name}`, mine); beep(e.move === 3 ? 240 : e.move === 2 ? 200 : e.move === "stepback" ? 170 : e.move === "fade" ? 150 : 280, 0.16, "sawtooth", 0.06); }
+    else if (e.type === "denied") { if (mine) { say("이번 공격에서 이미 쓴 기술!", "#c8c8c8"); beep(120, 0.12, "square", 0.08); } }
     else if (e.type === "layup") beep(380, 0.1, "triangle");
     else if (e.type === "whiff") beep(260, 0.08, "sawtooth", 0.04);
     else if (e.type === "ankle") { say(mine ? "발목 꺾였다! 💥" : "발목 꺾기! 💥", mine ? "#ff7a6a" : "#ff9a4d"); beep(150, 0.25, "square", 0.12); }
@@ -47,7 +49,7 @@ function handleEvents() {
 function showOverlay(title, sub, buttons) {
   $("title").textContent = title; $("sub").innerHTML = sub; $("btns").style.display = buttons ? "flex" : "none"; $("overlay").style.display = "flex";
 }
-const MENU_SUB = "마우스: 시선 (락온 ±57°) · WASD 이동 · Shift 달리기<br>공격: 클릭/스페이스 슛 · Q/E/R 드리블 · Z 스텝백 · X 페이드어웨이 · F/우클릭 레이업<br>수비: 클릭/스페이스 스틸 · F/우클릭 블락 점프";
+const MENU_SUB = "마우스: 시선 (락온 ±57°) · WASD 이동 · Shift 달리기<br>공격: 클릭/스페이스 슛 · Q/E/R 드리블 · Z 스텝백 · X 페이드어웨이 (각 기술은 공격당 1회) · F/우클릭 레이업<br>수비: 클릭/스페이스 스틸 · F/우클릭 블락 점프";
 function endGame() {
   mode = "over"; running = false;
   const [a, b] = state.score; if (a > bestOf(gameMode)) localStorage["bb1v1Best_" + gameMode] = a;
@@ -72,9 +74,10 @@ addEventListener("keydown", e => { if (e.code === "KeyH") hint = !hint; });
 showOverlay("🏀 1인칭 1대1", MENU_SUB, true);
 
 const HELP = {
-  off: "마우스 조준 · WASD 이동 · Shift 달리기 · 클릭/스페이스 꾹 → 놓으면 슛 · H 힌트<br>Q 크로스오버 · E 비하인드 백 · R 비트윈 더 레그 · F/우클릭 레이업 · Z 스텝백 · X 누른 채 슛 = 페이드어웨이",
+  off: "마우스 조준 · WASD 이동 · Shift 달리기 · 클릭/스페이스 꾹 → 놓으면 슛 · H 힌트<br>Q 크로스오버 · E 비하인드 백 · R 비트윈 더 레그 · Z 스텝백 · X 페이드어웨이 (동작 후 슛 타임에 쏘기, 기술은 공격당 1회씩) · F/우클릭 레이업",
   def: "수비 중 — WASD 이동 · Shift 달리기<br>클릭/스페이스 스틸(손 뻗기, 성공 시 공격권) · F/우클릭 블락 점프 (슛 타이밍에 맞춰!)"
 };
+const TECHS = [1, 2, 3, "stepback", "fade"];
 function hud() {
   const p = state.players[ME], alt = state.mode === "alternate", off = state.offense === ME;
   $("score").textContent = state.score[ME]; $("time").textContent = Math.ceil(state.timeLeft) + "초";
@@ -88,6 +91,13 @@ function hud() {
   const pw = p.charging ? power(p.chargeT) : 0; $("fill").style.width = pw * 100 + "%";
   const ip = hint && off ? idealPower(state, ME) : null; $("ideal").style.display = ip === null ? "none" : "block"; if (ip !== null) $("ideal").style.left = ip * 100 + "%";
   if (msgT > 0) { msgT -= 1 / 60; if (msgT < 0.5) $("msg").style.opacity = msgT * 2; }
+  if (capT > 0) { capT -= 1 / 60; if (capT < 0.4) $("caption").style.opacity = Math.max(0, capT / 0.4); }
+  // 기술 사용 현황 / 슛 타임
+  $("tech").style.display = off ? "flex" : "none";
+  if (off) for (const k of TECHS) $("t_" + k).classList.toggle("used", p.used[k] >= TECH_USES);
+  const sk = p.shotKind, spec = sk && SHOTMOVES[sk], win = off && spec && p.kindT > 0 && state.ball.mode === "held" && state.ball.holder === ME;
+  $("shotwin").style.display = win ? "block" : "none";
+  if (win) { $("shotwin_t").textContent = `${sk === "fade" ? "페이드어웨이" : "스텝백"} — 슛 타임!`; $("shotwin_f").style.width = Math.min(100, p.kindT / (spec.dur + spec.window) * 100) + "%"; }
 }
 
 function frame(now) {
