@@ -111,6 +111,12 @@ function viewmodel(s, viewer) {
       const off = V(-0.3 * h, -0.45, -0.42);
       if (h > 0) { out.hr = dh; out.hl = off; } else { out.hl = dh; out.hr = off; }
     }
+  } else if (p.block) {                                              // 블락: 양손을 높이 뻗음
+    const u = Math.min(1, p.block.t / 0.55), up = Math.sin(Math.PI * Math.min(1, u * 1.15));
+    out.hr = V(0.17, -0.25 + 0.85 * up, -0.55); out.hl = V(-0.17, -0.25 + 0.85 * up, -0.55);
+  } else if (p.steal) {                                              // 스틸: 한 손을 앞으로 휘두름
+    const u = Math.min(1, p.steal.t / 0.4), up = Math.sin(Math.PI * u);
+    out.hr = V(0.28 - 0.3 * up, -0.5 + 0.15 * up, -0.42 - 0.6 * up);
   } else if (p.release > 0) {                                        // 슛 직후 팔로스루
     const u = 1 - p.release / 0.5, up = Math.sin(Math.PI * Math.min(1, u * 1.1));
     out.hr = V(0.1, -0.15 + 0.5 * up, -0.65); out.hl = V(-0.12, -0.2 + 0.4 * up, -0.6);
@@ -185,13 +191,21 @@ export function createView(canvas) {
     }
     if (p.shotMove) { const u = Math.min(1, p.shotMove.t / p.shotMove.dur), sn = Math.sin(Math.PI * u); lg.rotation.x = 0.6 * sn; rg.rotation.x = -0.6 * sn; m.rotation.x = -0.1 * sn; }
     if (p.fade) { const sn = Math.sin(Math.PI * Math.min(1, p.fade.t / 0.5)); rg.rotation.x = -0.7 * sn; lg.rotation.x = 0.35 * sn; m.rotation.x = -0.28 * sn; }
+    if (p.block) { const sn = Math.sin(Math.PI * Math.min(1, p.block.t / 0.55)); lg.rotation.x = 0.35 * sn; rg.rotation.x = 0.2 * sn; }
     if (p.layup && p.jumpY > 0) { rg.rotation.x = -1.25; lg.rotation.x = 0.3; }                   // 점프: 오른 무릎을 들어올림
     if (p.stun > 0) m.rotation.x = -0.4 * Math.min(1, p.stun * 4);                                // 발목 꺾여 뒤로 휘청
     m.position.y = p.jumpY;
   }
-  function stance(m, p, foe, s) {                                                                  // 상대 팔 자세 (수비 스탠스 / 슛 블락)
-    const near = Math.hypot(p.x - foe.x, p.z - foe.z) < 3, raise = near && (foe.charging || (foe.layup && foe.jumpY > 0)) ? 1 : 0;
-    m.userData.arms.forEach((a, i) => { a.rotation.x = -Math.PI * (0.35 + 0.55 * raise); a.rotation.z = (i ? -1 : 1) * (0.5 - 0.35 * raise); });
+  function stance(m, p, foe, s) {                                                                  // 상대(AI) 팔 자세
+    const [aR, aL] = m.userData.arms;
+    const near = Math.hypot(p.x - foe.x, p.z - foe.z) < 3, shooting = foe.charging || (foe.layup && foe.jumpY > 0);
+    let x = -Math.PI * 0.35, z = 0.5, xr = null;
+    if (p.block) { x = -Math.PI * 0.97; z = 0.15; }                                               // 블락: 양팔 위로
+    else if (p.charging || p.layup || p.release > 0 || p.fade) { x = -Math.PI * 0.85; z = 0.2; } // 슛 동작: 팔 위로
+    else if (near && shooting) { x = -Math.PI * 0.9; z = 0.15; }                                  // 수비: 슛 방해
+    else if (s.ball.mode === "held" && s.ball.holder === s.players.indexOf(p)) { x = -Math.PI * 0.25; z = 0.3; xr = -Math.PI * 0.5; }  // 드리블
+    aR.rotation.x = xr ?? x; aR.rotation.z = z; aL.rotation.x = x; aL.rotation.z = -z;
+    if (p.steal) { const u = Math.min(1, p.steal.t / 0.4); aR.rotation.x = -Math.PI * (0.35 + 0.15 * Math.sin(Math.PI * u)); aR.rotation.z = 0.5 - 0.5 * Math.sin(Math.PI * u); }
   }
 
   // viewer: 이 화면을 보는 플레이어 index (온라인에선 자기 번호)
@@ -202,6 +216,7 @@ export function createView(canvas) {
       let roll = 0, shift = 0, dip = 0, pitchAdd = 0;
       if (me.move) { const u = Math.min(1, me.move.t / me.move.dur), sn = Math.sin(Math.PI * u), sg = me.move.sgn; roll = -sg * 0.07 * sn; shift = sg * 0.12 * sn; dip = -0.07 * sn; }
       if (me.shotMove) { const u = Math.min(1, me.shotMove.t / me.shotMove.dur), sn = Math.sin(Math.PI * u); dip = -0.06 * sn; pitchAdd = 0.05 * sn; }
+      if (me.block) { const sn = Math.sin(Math.PI * Math.min(1, me.block.t / 0.55)); pitchAdd = 0.12 * sn; }
       if (me.fade) { const u = Math.min(1, me.fade.t / 0.5), sn = Math.sin(Math.PI * u); pitchAdd = 0.22 * sn; roll = 0.04 * sn; }   // 뒤로 젖혀지는 시선
       camera.position.set(-me.x, C.EYE + bob + me.jumpY, me.z); camera.rotation.set(me.pitch + pitchAdd, Math.PI - me.yaw, roll);
       camera.translateX(-shift); camera.translateY(dip);                       // (x 미러링 때문에 부호 반전)

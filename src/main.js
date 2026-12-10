@@ -1,5 +1,5 @@
 import * as C from "./const.js";
-import { createState, step, power, idealPower } from "./sim.js";
+import { createState, step, power, idealPower, setupPossession } from "./sim.js";
 import { createAI, think } from "./ai.js";
 import { createInput } from "./input.js";
 import { createView } from "./view.js";
@@ -7,57 +7,86 @@ import { createView } from "./view.js";
 const canvas = document.getElementById("c");
 const $ = id => document.getElementById(id);
 const view = createView(canvas), input = createInput(canvas);
-let state = createState((Math.random() * 1e9) | 0), ai = createAI(), running = false, hint = true, acc = 0, last = performance.now();
 const ME = 0;                           // 온라인에서는 자기 번호
-let msgT = 0, best = +(localStorage.bb1v1Best || 0), mode = "menu";
+const MODE_NAME = { offense: "공격 연습", alternate: "1대1 대전" };
+let state = createState((Math.random() * 1e9) | 0, "offense"), ai = createAI(), running = false, hint = true, acc = 0, last = performance.now();
+let msgT = 0, mode = "menu", gameMode = "offense", lastRole = "";
+const bestOf = m => +(localStorage["bb1v1Best_" + m] || 0);
 
 // 오디오
 let ac; const beep = (f, d = 0.1, type = "sine", v = 0.12) => { if (!ac) return; const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.value = f; g.gain.value = v; g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + d); o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + d); };
 function say(t, c = "#fff") { const m = $("msg"); m.textContent = t; m.style.color = c; m.style.opacity = 1; msgT = 1.4; }
+const fanfare = () => [660, 880, 1100].forEach((f, i) => setTimeout(() => beep(f, 0.12, "triangle"), i * 70));
 
 function handleEvents() {
   for (const e of state.events) {
+    const mine = e.who === ME;
     if (e.type === "shoot") beep(300, 0.08, "triangle");
     else if (e.type === "bounce") beep(110, 0.12, "sine", 0.2);
     else if (e.type === "dribble") beep(90, 0.07, "sine", 0.15);
     else if (e.type === "rim") beep(520, 0.09, "square", 0.08);
     else if (e.type === "board") beep(220, 0.1, "square", 0.1);
     else if (e.type === "move") beep(e.move === 3 ? 240 : e.move === 2 ? 200 : 280, 0.14, "sawtooth", 0.05);
-    else if (e.type === "ankle") { say("발목 꺾기! 💥", "#ff9a4d"); beep(150, 0.25, "square", 0.12); }
-    else if (e.type === "layup") beep(380, 0.1, "triangle");
     else if (e.type === "stepback") beep(170, 0.16, "sawtooth", 0.06);
-    else if (e.type === "block") { say("블락!", "#ff7a6a"); beep(140, 0.2, "square", 0.15); }
-    else if (e.type === "score") { say(e.kind === "layup" ? `레이업! +${e.pts}` : e.kind === "stepback" ? `스텝백! +${e.pts}` : e.kind === "fade" ? `페이드어웨이! +${e.pts}` : e.swish ? `SWISH! +${e.pts}` : e.pts === 2 ? "외곽슛! +2" : "굿! +1", e.swish ? "#7dff9a" : "#ffd24a"); [660, 880, 1100].forEach((f, i) => setTimeout(() => beep(f, 0.12, "triangle"), i * 70)); }
-    else if (e.type === "miss") say("아쉬워요!", "#ff7a6a");
-    else if (e.type === "steal") { say("스틸 당했다!", "#ff7a6a"); beep(180, 0.2, "sawtooth", 0.15); }
+    else if (e.type === "layup") beep(380, 0.1, "triangle");
+    else if (e.type === "whiff") beep(260, 0.08, "sawtooth", 0.04);
+    else if (e.type === "ankle") { say(mine ? "발목 꺾였다! 💥" : "발목 꺾기! 💥", mine ? "#ff7a6a" : "#ff9a4d"); beep(150, 0.25, "square", 0.12); }
+    else if (e.type === "block") { say(mine ? "블락!" : "블락 당했다!", mine ? "#7dff9a" : "#ff7a6a"); beep(140, 0.2, "square", 0.15); }
+    else if (e.type === "steal") { say(mine ? "스틸 성공!" : "스틸 당했다!", mine ? "#7dff9a" : "#ff7a6a"); beep(180, 0.2, "sawtooth", 0.15); }
+    else if (e.type === "miss") { if (mine) say("아쉬워요!", "#ff7a6a"); else say("AI 실패!", "#7dff9a"); }
+    else if (e.type === "score") {
+      const kind = e.kind === "layup" ? "레이업!" : e.kind === "stepback" ? "스텝백!" : e.kind === "fade" ? "페이드어웨이!" : e.swish ? "SWISH!" : e.pts === 2 ? "외곽슛!" : "굿!";
+      if (mine) { say(`${kind} +${e.pts}`, e.swish ? "#7dff9a" : "#ffd24a"); fanfare(); }
+      else { say(`AI 득점 +${e.pts}`, "#ff7a6a"); beep(200, 0.3, "sawtooth", 0.1); }
+    }
     else if (e.type === "over") endGame();
   }
   state.events.length = 0;
 }
-function endGame() {
-  mode = "over"; running = false; const sc = state.score[ME];
-  if (sc > best) { best = sc; localStorage.bb1v1Best = best; }
-  $("title").textContent = "경기 종료"; $("sub").innerHTML = `점수 <b>${sc}</b>점 (최고 ${best}점)<br>클릭해서 다시 시작`;
-  $("overlay").style.display = "flex"; document.exitPointerLock && document.exitPointerLock();
+
+function showOverlay(title, sub, buttons) {
+  $("title").textContent = title; $("sub").innerHTML = sub; $("btns").style.display = buttons ? "flex" : "none"; $("overlay").style.display = "flex";
 }
-function start() {
+const MENU_SUB = "마우스: 시선 (락온 ±57°) · WASD 이동 · Shift 달리기<br>공격: 클릭/스페이스 슛 · Q/E/R 드리블 · Z 스텝백 · X 페이드어웨이 · F/우클릭 레이업<br>수비: 클릭/스페이스 스틸 · F/우클릭 블락 점프";
+function endGame() {
+  mode = "over"; running = false;
+  const [a, b] = state.score; if (a > bestOf(gameMode)) localStorage["bb1v1Best_" + gameMode] = a;
+  let res = `${MODE_NAME[gameMode]} — 점수 <b>${a}</b>점 (최고 ${bestOf(gameMode)}점)`;
+  let title = "경기 종료";
+  if (gameMode === "alternate") { res = `나 <b>${a}</b> : <b>${b}</b> AI`; title = a > b ? "🏆 승리!" : a < b ? "패배…" : "무승부"; }
+  showOverlay(title, res + "<br>모드를 선택해 다시 시작", true);
+  document.exitPointerLock && document.exitPointerLock();
+}
+function start(m) {
   ac = ac || new (window.AudioContext || window.webkitAudioContext)();
-  if (mode !== "paused") { state = createState((Math.random() * 1e9) | 0); ai = createAI(); input.reset(); }
+  if (mode !== "paused") { gameMode = m; state = createState((Math.random() * 1e9) | 0, gameMode); ai = createAI({ seed: (Math.random() * 1e9) | 0 }); input.reset(); lastRole = ""; acc = 0; last = performance.now(); }
   mode = "play"; running = true; $("overlay").style.display = "none"; canvas.requestPointerLock && canvas.requestPointerLock();
 }
-$("overlay").addEventListener("mousedown", start);
+$("b1").addEventListener("mousedown", e => { e.stopPropagation(); if (mode !== "paused") start("offense"); else start(); });
+$("b2").addEventListener("mousedown", e => { e.stopPropagation(); if (mode !== "paused") start("alternate"); else start(); });
+$("overlay").addEventListener("mousedown", () => { if (mode === "paused") start(); });
 document.addEventListener("pointerlockchange", () => {
-  if (document.pointerLockElement !== canvas && mode === "play") { mode = "paused"; running = false; $("title").textContent = "일시정지"; $("sub").textContent = "클릭해서 계속"; $("overlay").style.display = "flex"; }
+  if (document.pointerLockElement !== canvas && mode === "play") { mode = "paused"; running = false; showOverlay("일시정지", "클릭해서 계속", false); }
 });
 addEventListener("keydown", e => { if (e.code === "KeyH") hint = !hint; });
+showOverlay("🏀 1인칭 1대1", MENU_SUB, true);
 
+const HELP = {
+  off: "마우스 조준 · WASD 이동 · Shift 달리기 · 클릭/스페이스 꾹 → 놓으면 슛 · H 힌트<br>Q 크로스오버 · E 비하인드 백 · R 비트윈 더 레그 · F/우클릭 레이업 · Z 스텝백 · X 누른 채 슛 = 페이드어웨이",
+  def: "수비 중 — WASD 이동 · Shift 달리기<br>클릭/스페이스 스틸(손 뻗기, 성공 시 공격권) · F/우클릭 블락 점프 (슛 타이밍에 맞춰!)"
+};
 function hud() {
-  const p = state.players[ME], pw = p.charging ? power(p.chargeT) : 0;
+  const p = state.players[ME], alt = state.mode === "alternate", off = state.offense === ME;
   $("score").textContent = state.score[ME]; $("time").textContent = Math.ceil(state.timeLeft) + "초";
+  $("sep").style.display = $("score2").style.display = alt ? "" : "none"; $("score2").textContent = state.score[1];
   $("time").style.color = state.timeLeft < 10 ? "#ff5a4a" : "#ffd24a";
-  const dist = Math.hypot(p.x, C.RIM_Z - p.z); $("dist").textContent = `골대 ${dist.toFixed(1)}m ${dist > C.THREE_PT ? "(2점)" : "(1점)"}  |  최고 ${best}점`;
-  $("fill").style.width = pw * 100 + "%";
-  const ip = hint ? idealPower(state, ME) : null; $("ideal").style.display = ip === null ? "none" : "block"; if (ip !== null) $("ideal").style.left = ip * 100 + "%";
+  const role = off ? "off" : "def";
+  if (role !== lastRole) { lastRole = role; $("help").innerHTML = HELP[role]; $("bar").style.display = off ? "block" : "none"; }
+  $("role").textContent = alt ? (off ? "⚔ 공격" : "🛡 수비") : "공격 연습";
+  $("role").style.color = off ? "#ffd24a" : "#7ab8ff";
+  const dist = Math.hypot(p.x, C.RIM_Z - p.z); $("dist").textContent = `골대 ${dist.toFixed(1)}m ${dist > C.THREE_PT ? "(2점)" : "(1점)"}  |  최고 ${bestOf(gameMode)}점`;
+  const pw = p.charging ? power(p.chargeT) : 0; $("fill").style.width = pw * 100 + "%";
+  const ip = hint && off ? idealPower(state, ME) : null; $("ideal").style.display = ip === null ? "none" : "block"; if (ip !== null) $("ideal").style.left = ip * 100 + "%";
   if (msgT > 0) { msgT -= 1 / 60; if (msgT < 0.5) $("msg").style.opacity = msgT * 2; }
 }
 
@@ -77,4 +106,10 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__bb = { idealPower: i => idealPower(state, i), pause: () => { running = false; }, get state() { return state; }, start: () => { start(); }, input, step: (n = 1) => { for (let i = 0; i < n; i++) step(state, [input.cmd(), think(ai, state, 1, C.FIXED_DT)], C.FIXED_DT); handleEvents(); } };
+window.__bb = {
+  get state() { return state; }, input, idealPower: i => idealPower(state, i), pause: () => { running = false; },
+  start: m => { mode = "menu"; start(m || "offense"); },
+  newGame: (m, seed = 1) => { gameMode = m; state = createState(seed, m); ai = createAI({ seed }); },
+  setup: o => setupPossession(state, o),
+  step: (n = 1) => { for (let i = 0; i < n; i++) step(state, [input.cmd(), think(ai, state, 1, C.FIXED_DT)], C.FIXED_DT); handleEvents(); }
+};

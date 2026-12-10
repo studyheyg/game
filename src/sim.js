@@ -1,5 +1,5 @@
 // 순수 시뮬레이션 (렌더링/DOM 의존 없음). step(state, cmds, dt) 만으로 상태가 진행된다.
-// cmds[i] = { mx, mz, aim, pitch, fire, sprint, move(0~3), layup, stepback, fade }  ← 키보드/AI/온라인 상대 모두 같은 형태.
+// cmds[i] = { mx, mz, aim, pitch, fire, sprint, move(0~3), layup, stepback, fade, steal, block }  ← 키보드/AI/온라인 상대 모두 같은 형태.
 import * as C from "./const.js";
 
 export function mulberry(seed) {
@@ -8,7 +8,7 @@ export function mulberry(seed) {
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
-export const emptyCmd = () => ({ mx: 0, mz: 0, aim: 0, pitch: 0.12, fire: false, sprint: false, move: 0, layup: false, stepback: false, fade: false });
+export const emptyCmd = () => ({ mx: 0, mz: 0, aim: 0, pitch: 0.12, fire: false, sprint: false, move: 0, layup: false, stepback: false, fade: false, steal: false, block: false });
 
 // 드리블 기술: 1 크로스오버, 2 비하인드 백, 3 비트윈 더 레그
 export const MOVES = {
@@ -18,6 +18,7 @@ export const MOVES = {
 };
 export const STEPBACK = { dur: 0.30, speed: 5.0, kindWindow: 2.0, contestMul: 0.8 };
 export const FADE = { dur: 0.5, speed: 2.6, jump: 0.38, contestMul: 0.45 };
+export const DEFENSE = { stealDur: 0.4, stealHit: 0.12, stealReach: 1.25, blockDur: 0.55, blockJump: 0.45, blockWin: [0.1, 0.48] };
 export const LAYUP = { dur: 0.8, release: 0.58, maxDist: 4.3, minDist: 1.0 };
 
 const newPlayer = () => ({
@@ -25,11 +26,14 @@ const newPlayer = () => ({
   charging: false, chargeT: 0, wasFire: false,
   hand: 1, move: null, moveCd: 0, wasMove: 0,
   layup: null, wasLayup: false, jumpY: 0, stun: 0, release: 0,
-  shotMove: null, shotKind: null, kindT: 0, wasStep: false, fade: null
+  shotMove: null, shotKind: null, kindT: 0, wasStep: false, fade: null,
+  steal: null, stealCd: 0, wasSteal: false, block: null, blockCd: 0, wasBlock: false
 });
 
-export function createState(seed = 1) {
+export function createState(seed = 1, mode = "offense") {
   const s = {
+    mode,                     // offense: 항상 사람이 공격 / alternate: 공수 교대
+    nextOff: 0,
     t: 0, rnd: mulberry(seed), events: [],
     phase: "live",            // live | reset | over
     resetT: 0, timeLeft: C.GAME_TIME, score: [0, 0],
@@ -45,8 +49,8 @@ export function createState(seed = 1) {
 export function setupPossession(s, off) {
   s.offense = off; s.phase = "live";
   const a = s.players[off], d = s.players[1 - off];
-  Object.assign(a, { x: 0, z: 5.8, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0 });
-  Object.assign(d, { x: 0, z: 7.3, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0 });
+  Object.assign(a, { x: 0, z: 5.8, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0, steal: null, block: null, stealCd: 0, blockCd: 0 });
+  Object.assign(d, { x: 0, z: 7.3, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0, steal: null, block: null, stealCd: 0, blockCd: 0 });
   a.yaw = 0; d.yaw = Math.PI;
   Object.assign(s.ball, { mode: "held", holder: off, scored: false, touched: false, age: 0 });
   s.stealCd = 1.0;
@@ -74,6 +78,23 @@ function contestOf(p, d, near, far) {
   return front ? clamp(1 - (dd - near) / far, 0, 1) : 0;
 }
 
+function blockWindow(d) { return d.block && d.block.t >= DEFENSE.blockWin[0] && d.block.t <= DEFENSE.blockWin[1]; }
+function deflect(s, i) {                                          // 블락: 공이 슈터 쪽으로 튕겨 나감
+  const b = s.ball; b.vx = (s.rnd() - 0.5) * 3; b.vy = 3; b.vz = -3.5; b.touched = true; b.blocked = true;
+  s.events.push({ type: "block", who: 1 - i });
+}
+function doSteal(s, i) {
+  const p = s.players[i], foe = s.players[1 - i], b = s.ball;
+  if (!(b.mode === "held" && b.holder === 1 - i && s.phase === "live")) { s.events.push({ type: "whiff", who: i }); return; }
+  const dx = foe.x - p.x, dz = foe.z - p.z, dd = Math.hypot(dx, dz), front = dx * Math.sin(p.yaw) + dz * Math.cos(p.yaw) > 0;
+  let base = 0.45;
+  if (foe.move) base = 0.1; else if (foe.layup || foe.shotMove || foe.fade) base = 0.05; else if (foe.charging) base = 0.3;
+  const chance = dd < DEFENSE.stealReach && front ? base * clamp(1.35 - dd, 0.35, 1) : 0;
+  if (s.rnd() < chance) {
+    s.events.push({ type: "steal", who: i }); s.phase = "reset"; s.resetT = 0.9; s.nextOff = s.mode === "alternate" ? i : 0;
+    b.mode = "loose"; b.vx = 0; b.vy = 2; b.vz = 0;
+  } else s.events.push({ type: "whiff", who: i });
+}
 function awayFrom(p, d) { const dx = p.x - d.x, dz = p.z - d.z, l = Math.hypot(dx, dz); return l < 0.1 ? [-Math.sin(p.yaw), -Math.cos(p.yaw)] : [dx / l, dz / l]; }
 function shoot(s, i, fade) {
   const p = s.players[i], b = s.ball, d = s.players[1 - i];
@@ -90,13 +111,14 @@ function shoot(s, i, fade) {
   yaw += (s.rnd() - 0.5) * 0.07 * contest; v += (s.rnd() - 0.5) * 1.0 * contest;
   const th = clamp(p.pitch + C.ARC, 0.2, 1.45);
   Object.assign(b, {
-    x: rx, y: C.RELEASE_Y + (fade ? 0.2 : 0), z: rz, mode: "flying", age: 0, scored: false, touched: false, spin: 0, shooter: i, kind,
+    x: rx, y: C.RELEASE_Y + (fade ? 0.2 : 0), z: rz, mode: "flying", age: 0, scored: false, touched: false, spin: 0, shooter: i, kind, blocked: false,
     vx: Math.sin(yaw) * Math.cos(th) * v, vy: Math.sin(th) * v, vz: Math.cos(yaw) * Math.cos(th) * v,
     shotFrom: Math.hypot(rx, C.RIM_Z - rz)
   });
   p.charging = false; p.release = 0.5; p.shotKind = null; p.kindT = 0;
   if (fade) { const [ax, az] = awayFrom(p, d); p.fade = { t: 0, ax, az }; }
   s.events.push({ type: "shoot", contest, kind });
+  if (blockWindow(d) && dd < 1.5 && front && s.rnd() < (fade ? 0.3 : stepback ? 0.4 : 0.6)) deflect(s, i);   // 점프한 수비의 블락
 }
 
 // ---------- 드리블 기술 ----------
@@ -133,14 +155,13 @@ function startLayup(s, i) {
 }
 function layupShot(s, i) {
   const p = s.players[i], b = s.ball, d = s.players[1 - i];
-  const contest = contestOf(p, d, 0.4, 1.4), y0 = 1.9 + p.jumpY + 0.35;
-  Object.assign(b, { x: p.x, y: y0, z: p.z + 0.3, mode: "flying", age: 0, scored: false, touched: false, spin: 0, shooter: i, kind: "layup", shotFrom: Math.hypot(p.x, C.RIM_Z - p.z) });
+  const contest = contestOf(p, d, 0.4, 1.8), y0 = 1.9 + p.jumpY + 0.35, dd = Math.hypot(d.x - p.x, d.z - p.z);
+  Object.assign(b, { x: p.x, y: y0, z: p.z + 0.3, mode: "flying", age: 0, scored: false, touched: false, spin: 0, shooter: i, kind: "layup", blocked: false, shotFrom: Math.hypot(p.x, C.RIM_Z - p.z) });
   p.release = 0.5;
-  if (s.rnd() < 0.35 * contest) {                                  // 블락
-    b.vx = (s.rnd() - 0.5) * 3; b.vy = 3; b.vz = -3.5; b.touched = true;
-    s.events.push({ type: "block", who: 1 - i }); return;
-  }
-  const make = s.rnd() < 0.88 - 0.5 * contest, sg = s.rnd() < 0.5 ? -1 : 1;
+  // 블락 확률: 점프로 타이밍을 맞춘 수비는 거의 막고, 그냥 붙어 있어도 상당히 막는다
+  const pBlock = blockWindow(d) && dd < 1.7 ? 0.7 : 0.05 + 0.45 * contest;
+  if (s.rnd() < pBlock) { deflect(s, i); return; }
+  const make = s.rnd() < 0.85 - 0.45 * contest, sg = s.rnd() < 0.5 ? -1 : 1;
   const ex = make ? 0.03 * (s.rnd() - 0.5) : sg * (0.22 + 0.2 * s.rnd()), ez = make ? 0 : (s.rnd() - 0.5) * 0.4;
   const T = 0.62;
   b.vx = (ex - b.x) / T; b.vz = (C.RIM_Z + ez - b.z) / T; b.vy = (C.RIM_Y - y0 + 0.5 * C.G * T * T) / T;
@@ -194,7 +215,7 @@ export function step(s, cmds, dt) {
   // --- 플레이어 ---
   for (let i = 0; i < 2; i++) {
     const p = s.players[i], c = cmds[i] || emptyCmd(), o = s.players[1 - i];
-    p.moveCd = Math.max(0, p.moveCd - dt); p.release = Math.max(0, p.release - dt); p.stun = Math.max(0, p.stun - dt); p.kindT = Math.max(0, p.kindT - dt);
+    p.moveCd = Math.max(0, p.moveCd - dt); p.release = Math.max(0, p.release - dt); p.stun = Math.max(0, p.stun - dt); p.kindT = Math.max(0, p.kindT - dt); p.stealCd = Math.max(0, p.stealCd - dt); p.blockCd = Math.max(0, p.blockCd - dt);
     const holding = b.mode === "held" && b.holder === i && s.phase === "live";
     const dRim = Math.hypot(p.x, C.RIM_Z - p.z);
     // 락온: 공격은 골대, 수비는 상대를 바라봄. 마우스(aim)는 그 기준 ±AIM_LIMIT
@@ -209,10 +230,26 @@ export function step(s, cmds, dt) {
     if (holding && c.stepback && !p.wasStep && !p.layup && !p.charging && !p.move && !p.shotMove && !p.fade && p.moveCd <= 0 && dRim > 1.5) startStepback(s, i);
     p.wasStep = !!c.stepback;
 
+    // 수비 액션: 스틸(손 뻗기) / 블락(점프)
+    const defending = i !== s.offense && s.phase === "live";
+    if (defending && c.steal && !p.wasSteal && !p.steal && !p.block && p.stealCd <= 0 && p.stun <= 0) p.steal = { t: 0, done: false };
+    p.wasSteal = !!c.steal;
+    if (defending && c.block && !p.wasBlock && !p.block && !p.steal && p.blockCd <= 0 && p.stun <= 0) p.block = { t: 0 };
+    p.wasBlock = !!c.block;
+    if (p.steal) {
+      p.steal.t += dt;
+      if (!p.steal.done && p.steal.t >= DEFENSE.stealHit) { p.steal.done = true; doSteal(s, i); }
+      if (p.steal && p.steal.t >= DEFENSE.stealDur) { p.steal = null; p.stealCd = 0.8; }
+    }
+    if (p.block) {
+      p.block.t += dt; const u = Math.min(1, p.block.t / DEFENSE.blockDur); p.jumpY = DEFENSE.blockJump * Math.sin(Math.PI * u);
+      if (u >= 1) { p.block = null; p.jumpY = 0; p.blockCd = 0.9; }
+    }
+
     if (!updateLayup(s, i, dt)) {
       const [fx, fz] = fwdOf(p.yaw), [rx, rz] = rightOf(p.yaw);
       const ml = Math.hypot(c.mx, c.mz) || 1, k = Math.min(1, ml);
-      const sp = (c.sprint ? 5.2 : 3.8) * (p.charging ? 0.3 : 1) * (s.phase === "reset" ? 0.2 : 1) * (p.stun > 0 ? 0.1 : 1);
+      const sp = (c.sprint ? 5.2 : 3.8) * (p.charging ? 0.3 : 1) * (s.phase === "reset" ? 0.2 : 1) * (p.stun > 0 ? 0.1 : 1) * (p.steal ? 0.5 : 1);
       let tx = (rx * c.mx + fx * c.mz) / ml * sp * k, tz = (rz * c.mx + fz * c.mz) / ml * sp * k, rate = 10;
       if (p.shotMove) {                                              // 스텝백: 수비 반대쪽으로 뒤로 물러남
         const m = p.shotMove, bell = Math.sin(Math.PI * Math.min(1, m.t / m.dur));
@@ -259,17 +296,13 @@ export function step(s, cmds, dt) {
     let ox = 0.32 * p.hand, of_ = 0.55, y = 0.12 + 0.95 * Math.pow(Math.abs(Math.sin(Math.PI * b.dribPhase)), 0.8);
     if (p.charging) { ox = 0.1; of_ = 0.35; y = 1.7; }
     b.x = p.x + rx * ox + fx * of_; b.z = p.z + rz * ox + fz * of_; b.y = y; b.vx = b.vy = b.vz = 0;
-    s.stealCd -= dt;
-    const d = s.players[1 - b.holder], dd = Math.hypot(d.x - p.x, d.z - p.z);
-    if (s.phase === "live" && !p.charging && !p.move && !p.layup && !p.shotMove && d.stun <= 0 && dd < 0.95 && s.stealCd <= 0 && s.rnd() < 0.25 * dt) {
-      s.events.push({ type: "steal" }); s.phase = "reset"; s.resetT = 0.9; b.mode = "loose"; b.vx = 0; b.vy = 2; b.vz = 0;
-    }
   } else {
     b.age += dt;
     for (let i = 0; i < 4; i++) stepBall(s, dt / 4);
     const speed = Math.hypot(b.vx, b.vy, b.vz);
     if (s.phase === "live" && ((b.age > 0.8 && b.y <= C.BALL_R + 0.02 && speed < 1.2) || b.age > 6)) {
-      if (!b.scored) s.events.push({ type: "miss" });
+      if (!b.scored && !b.blocked) s.events.push({ type: "miss", who: b.shooter });
+      s.nextOff = s.mode === "alternate" ? 1 - s.offense : 0;
       s.phase = "reset"; s.resetT = 0.6;
     }
   }
@@ -277,6 +310,6 @@ export function step(s, cmds, dt) {
   if (s.phase === "live" || s.phase === "reset") { if (b.mode === "held" || s.phase === "reset") s.timeLeft = Math.max(0, s.timeLeft - dt); }
   if (s.phase === "reset") {
     s.resetT -= dt;
-    if (s.resetT <= 0) { if (s.timeLeft <= 0) { s.phase = "over"; s.events.push({ type: "over" }); } else setupPossession(s, 0); }
+    if (s.resetT <= 0) { if (s.timeLeft <= 0) { s.phase = "over"; s.events.push({ type: "over" }); } else setupPossession(s, s.nextOff ?? 0); }
   } else if (s.phase === "live" && s.timeLeft <= 0 && b.mode === "held") { s.phase = "over"; s.events.push({ type: "over" }); }
 }
