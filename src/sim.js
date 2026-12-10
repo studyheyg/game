@@ -29,6 +29,7 @@ export const TECH_USES = 1;                     // 드리블 기술 3종 + 스�
 export const freshUsed = () => ({ 1: 0, 2: 0, 3: 0, stepback: 0, fade: 0 });
 export const FADE = { dur: 0.5, speed: 2.6, jump: 0.38, contestMul: 0.45 };
 export const DEFENSE = { stealDur: 0.4, stealHit: 0.12, stealReach: 1.25, blockDur: 0.55, blockJump: 0.45, blockWin: [0.1, 0.48] };
+export const SPRINT = { dur: 0.5, regen: 0.25, resume: 0.3 };   // Shift 달리기: 0.5초 가속 후 탈진, 천천히 충전(0.3 이상 차야 다시 사용)
 export const LAYUP = { dur: 0.8, release: 0.58, maxDist: 4.3, minDist: 1.0 };
 
 const newPlayer = () => ({
@@ -37,7 +38,8 @@ const newPlayer = () => ({
   hand: 1, move: null, moveCd: 0, wasMove: 0,
   layup: null, wasLayup: false, jumpY: 0, stun: 0, release: 0,
   shotMove: null, shotKind: null, kindT: 0, wasStep: false, wasFade: false, fade: null, used: freshUsed(),
-  steal: null, stealCd: 0, wasSteal: false, block: null, blockCd: 0, wasBlock: false
+  steal: null, stealCd: 0, wasSteal: false, block: null, blockCd: 0, wasBlock: false,
+  sprintLeft: SPRINT.dur, sprintOut: false, sprinting: false, spd: 1, ai: false
 });
 
 export function createState(seed = 1, mode = "offense") {
@@ -59,8 +61,8 @@ export function createState(seed = 1, mode = "offense") {
 export function setupPossession(s, off) {
   s.offense = off; s.phase = "live";
   const a = s.players[off], d = s.players[1 - off];
-  Object.assign(a, { x: 0, z: 5.8, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0, steal: null, block: null, stealCd: 0, blockCd: 0, used: freshUsed() });
-  Object.assign(d, { x: 0, z: 7.3, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0, steal: null, block: null, stealCd: 0, blockCd: 0, used: freshUsed() });
+  Object.assign(a, { x: 0, z: 5.8, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0, steal: null, block: null, stealCd: 0, blockCd: 0, used: freshUsed(), sprintLeft: SPRINT.dur, sprintOut: false });
+  Object.assign(d, { x: 0, z: 7.3, vx: 0, vz: 0, charging: false, chargeT: 0, aim: 0, wasFire: false, move: null, layup: null, jumpY: 0, stun: 0, hand: 1, release: 0, shotMove: null, fade: null, shotKind: null, kindT: 0, steal: null, block: null, stealCd: 0, blockCd: 0, used: freshUsed(), sprintLeft: SPRINT.dur, sprintOut: false });
   a.yaw = 0; d.yaw = Math.PI;
   Object.assign(s.ball, { mode: "held", holder: off, scored: false, touched: false, age: 0 });
   s.stealCd = 1.0;
@@ -272,7 +274,13 @@ export function step(s, cmds, dt) {
     if (!updateLayup(s, i, dt)) {
       const [fx, fz] = fwdOf(p.yaw), [rx, rz] = rightOf(p.yaw);
       const ml = Math.hypot(c.mx, c.mz) || 1, k = Math.min(1, ml);
-      const sp = (c.sprint ? 5.2 : 3.8) * (p.charging ? 0.3 : 1) * (s.phase === "reset" ? 0.2 : 1) * (p.stun > 0 ? 0.1 : 1) * (p.steal ? 0.5 : 1);
+      const moving = Math.hypot(c.mx, c.mz) > 0.05;
+      const wantSprint = c.sprint && moving && (p.ai || (!p.sprintOut && p.sprintLeft > 0));   // AI는 달리기 제한 없음
+      p.sprinting = wantSprint;
+      if (p.ai) p.sprintLeft = SPRINT.dur;
+      else if (wantSprint) { p.sprintLeft = Math.max(0, p.sprintLeft - dt); if (p.sprintLeft <= 0) p.sprintOut = true; }
+      else { p.sprintLeft = Math.min(SPRINT.dur, p.sprintLeft + SPRINT.regen * dt); if (p.sprintOut && p.sprintLeft >= SPRINT.resume) p.sprintOut = false; }
+      const sp = (wantSprint ? 5.2 : 3.8) * p.spd * (p.charging ? 0.3 : 1) * (s.phase === "reset" ? 0.2 : 1) * (p.stun > 0 ? 0.1 : 1) * (p.steal ? 0.5 : 1);
       let tx = (rx * c.mx + fx * c.mz) / ml * sp * k, tz = (rz * c.mx + fz * c.mz) / ml * sp * k, rate = 10;
       if (p.shotMove) {                                              // 준비 동작(텀) 후 스텝백은 수비 반대쪽으로 물러나고, 페이드어웨이는 몸을 젖힘
         const m = p.shotMove, spec = SHOTMOVES[m.kind], u = Math.min(1, m.t / m.dur), bell = Math.sin(Math.PI * clamp((u - m.delay) / (1 - m.delay), 0, 1));
@@ -310,7 +318,7 @@ export function step(s, cmds, dt) {
       const push = min - dist, nx = dx / dist, nz = dz / dist;
       if (a.layup) { d.x += nx * push; d.z += nz * push; }
       else if (d.layup) { a.x -= nx * push; a.z -= nz * push; }
-      else { a.x -= nx * push / 2; a.z -= nz * push / 2; d.x += nx * push / 2; d.z += nz * push / 2; }
+      else { a.x -= nx * push * 0.7; a.z -= nz * push * 0.7; d.x += nx * push * 0.3; d.z += nz * push * 0.3; }   // 몸싸움: 수비가 자리를 더 잘 지킴(공격이 더 많이 밀림)
     }
   }
   // --- 공 ---

@@ -4,7 +4,7 @@ import * as C from "./const.js";
 import { emptyCmd, idealPower, LAYUP, mulberry } from "./sim.js";
 
 export function createAI(opts = {}) {
-  return { hist: [], reaction: opts.reaction ?? 0.22, standOff: opts.standOff ?? 1.3, rnd: mulberry(opts.seed ?? 7), off: null, stealCd: 0, layBlock: false, layDecided: false, jmp: false, jmpDecided: false };
+  return { hist: [], reaction: opts.reaction ?? 0.14, standOff: opts.standOff ?? 1.2, rnd: mulberry(opts.seed ?? 7), off: null, stealCd: 0, layBlock: false, layDecided: false, jmp: false, jmpDecided: false };
 }
 export function think(ai, s, idx, dt) { return s.offense === idx ? offense(ai, s, idx, dt) : defense(ai, s, idx, dt); }
 
