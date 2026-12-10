@@ -39,6 +39,8 @@
   #online p{margin:8px 0 4px}
   #ol_host_ui,#ol_join_ui{display:none}
   #ol_status{margin-top:8px;color:#ffd24a;min-height:22px}
+  #spr{position:fixed;left:16px;top:44px;width:120px;height:7px;background:#0007;border-radius:4px;overflow:hidden}
+  #spr_f{height:100%;width:100%;background:#7ab8ff}
   #colors{margin-top:22px;font-size:16px;display:flex;align-items:center;gap:12px;justify-content:center}
   #colors button{width:38px;height:38px;border-radius:50%;border:3px solid transparent;cursor:pointer;padding:0}
   #colors button.sel{border-color:#fff;box-shadow:0 0 10px #fff}
@@ -58,7 +60,7 @@
   <div id="caption"></div>
   <div id="shotwin"><div id="shotwin_t"></div><div id="shotwin_b"><div id="shotwin_f"></div></div></div>
   <div id="tech"><span id="t_1">Q 크로스오버</span><span id="t_2">E 비하인드 백</span><span id="t_3">R 비트윈 더 레그</span><span id="t_stepback">Z 스텝백</span><span id="t_fade">X 페이드어웨이</span></div>
-  <div id="dist"></div><div id="cross"></div><div id="msg"></div>
+  <div id="dist"></div><div id="spr" title="달리기 (Shift)"><div id="spr_f"></div></div><div id="cross"></div><div id="msg"></div>
   <div id="help">마우스 조준 · WASD 이동 · Shift 달리기 · 클릭/스페이스 꾹 → 놓으면 슛 · H 힌트<br>Q 크로스오버 · E 비하인드 백 · R 비트윈 더 레그 · F/우클릭 레이업 · Z 스텝백 · X 누른 채 슛 = 페이드어웨이</div>
   <div id="bar"><div id="fill"></div><div id="ideal"></div></div>
 </div>
@@ -69,7 +71,7 @@
   <div id="online"><div id="ol_choose"><button id="ol_host">🏠 방 만들기 (호스트)</button><button id="ol_join">🔗 참가하기</button><button id="ol_back">← 뒤로</button></div>
     <div id="ol_host_ui"><p>① 아래 코드를 상대에게 보내세요</p><textarea id="ol_offer" readonly placeholder="코드 만드는 중…"></textarea><button id="ol_copy1">📋 복사</button><p>② 상대가 돌려준 코드를 붙여넣고 연결</p><textarea id="ol_ans" placeholder="상대의 답장 코드"></textarea><button id="ol_connect">🔌 연결</button></div>
     <div id="ol_join_ui"><p>① 호스트가 보낸 코드를 붙여넣기</p><textarea id="ol_offer_in" placeholder="호스트의 코드"></textarea><button id="ol_mk">답장 코드 만들기</button><p>② 아래 코드를 호스트에게 보내세요</p><textarea id="ol_answer" readonly placeholder="답장 코드"></textarea><button id="ol_copy2">📋 복사</button></div>
-    <div id="ol_status"></div><button id="ol_leave">← 처음으로</button></div><div id="build">build 50367a8</div></div>
-<script src="game.js?v=50367a8"></script>
+    <div id="ol_status"></div><button id="ol_leave">← 처음으로</button></div><div id="build">build a60d190</div></div>
+<script src="game.js?v=a60d190"></script>
 </body>
 </html>

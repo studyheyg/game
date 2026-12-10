@@ -72,6 +72,7 @@ function resume() { mode = "play"; running = true; $("overlay").style.display = 
 function start(m) {
   ac = ac || new (window.AudioContext || window.webkitAudioContext)();
   gameMode = m; state = createState((Math.random() * 1e9) | 0, gameMode); ai = createAI({ seed: (Math.random() * 1e9) | 0 }); input.reset(); lastRole = ""; acc = 0; last = performance.now();
+  Object.assign(state.players[1], { ai: true, spd: 1.1 });   // AI: 달리기 제한 없음 + 이동 10% 빠름 → 돌파 억제
   resume();
 }
 function leaveOnline(msg) {
@@ -194,6 +195,7 @@ function hud() {
   $("role").textContent = alt ? (off ? "⚔ 공격" : "🛡 수비") : "공격 연습";
   $("role").style.color = off ? "#ffd24a" : "#7ab8ff";
   const dist = Math.hypot(p.x, C.RIM_Z - p.z); $("dist").textContent = `골대 ${dist.toFixed(1)}m ${dist > C.THREE_PT ? "(2점)" : "(1점)"}  |  최고 ${bestOf(gameMode)}점`;
+  $("spr_f").style.width = (p.sprintLeft / 0.5 * 100) + "%"; $("spr_f").style.background = p.sprintOut ? "#c44" : "#7ab8ff";
   const pw = p.charging ? power(p.chargeT) : 0; $("fill").style.width = pw * 100 + "%";
   const ip = hint && off ? idealPower(state, ME) : null; $("ideal").style.display = ip === null ? "none" : "block"; if (ip !== null) $("ideal").style.left = ip * 100 + "%";
   if (msgT > 0) { msgT -= 1 / 60; if (msgT < 0.5) $("msg").style.opacity = msgT * 2; }
@@ -231,7 +233,7 @@ window.__bb = {
   get ME() { return ME; }, set ME(v) { ME = v; }, get online() { return online; },
   get state() { return state; }, input, idealPower: i => idealPower(state, i), pause: () => { running = false; },
   start: m => { mode = "menu"; start(m || "offense"); },
-  newGame: (m, seed = 1) => { gameMode = m; state = createState(seed, m); ai = createAI({ seed }); },
+  newGame: (m, seed = 1) => { gameMode = m; state = createState(seed, m); ai = createAI({ seed }); Object.assign(state.players[1], { ai: true, spd: 1.1 }); },
   setup: o => setupPossession(state, o),
   step: (n = 1) => { for (let i = 0; i < n; i++) step(state, [input.cmd(), think(ai, state, 1, C.FIXED_DT)], C.FIXED_DT); handleEvents(); }
 };
