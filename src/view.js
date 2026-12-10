@@ -21,9 +21,9 @@ function courtTexture() {
   g.beginPath(); g.arc(X(0), Z(0.6), 1.8 * ppm, 0, Math.PI); g.stroke();
   const t = new THREE.CanvasTexture(cv); t.anisotropy = 8; t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-function ballTexture() {
+function ballTexture(color = "#e0661c") {
   const cv = document.createElement("canvas"); cv.width = 256; cv.height = 128; const g = cv.getContext("2d");
-  g.fillStyle = "#e0661c"; g.fillRect(0, 0, 256, 128); g.strokeStyle = "#241005"; g.lineWidth = 4;
+  g.fillStyle = color; g.fillRect(0, 0, 256, 128); g.strokeStyle = "#241005"; g.lineWidth = 4;
   g.beginPath(); g.moveTo(0, 64); g.lineTo(256, 64); g.moveTo(64, 0); g.lineTo(64, 128); g.moveTo(192, 0); g.lineTo(192, 128);
   g.moveTo(0, 0); g.bezierCurveTo(40, 40, 40, 90, 0, 128); g.moveTo(128, 0); g.bezierCurveTo(88, 40, 88, 90, 128, 128); g.stroke();
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
@@ -252,6 +252,7 @@ export function createView(canvas) {
 
   // viewer: 이 화면을 보는 플레이어 index (온라인에선 자기 번호)
   return {
+    setBallColor(c) { const old = ballMesh.material.map; ballMesh.material.map = ballTexture(c); ballMesh.material.needsUpdate = true; old && old.dispose(); },
     render(s, viewer) {
       const me = s.players[viewer], other = s.players[1 - viewer], sp = Math.hypot(me.vx, me.vz);
       const bob = Math.sin(s.t * 9) * Math.min(1, sp / 4) * 0.025;
