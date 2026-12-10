@@ -14,7 +14,7 @@
   #bar{position:absolute;bottom:34px;left:50%;width:min(360px,50vw);transform:translateX(-50%);height:14px;background:rgba(0,0,0,.5);outline:3px solid rgba(0,0,0,.5)}
   #fill{height:100%;width:0;background:linear-gradient(90deg,#4ad66d,#ffd24a 60%,#ff4a3a)}
   #ideal{position:absolute;top:-6px;width:4px;height:26px;background:#fff;margin-left:-2px}
-  #help{position:absolute;bottom:56px;width:100%;text-align:center;font-size:13px;color:#ddd;text-shadow:0 1px 3px #000}
+  #help{position:absolute;bottom:58px;line-height:1.6;width:100%;text-align:center;font-size:13px;color:#ddd;text-shadow:0 1px 3px #000}
   #msg{position:absolute;top:26%;width:100%;text-align:center;font-size:clamp(32px,8vh,80px);font-weight:800;opacity:0;text-shadow:0 0 6px #000,0 0 6px #000}
   #overlay{position:fixed;inset:0;background:rgba(0,0,0,.65);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;cursor:pointer;line-height:1.7}
   #title{font-size:clamp(32px,8vh,72px);font-weight:800;color:#ff9a4d}
@@ -26,7 +26,7 @@
 <div id="hud">
   <div id="top"><span id="score">0</span><span id="time" style="color:#ffd24a">90초</span></div>
   <div id="dist"></div><div id="cross"></div><div id="msg"></div>
-  <div id="help">마우스 조준 · WASD 이동 · Shift 달리기 · 클릭/스페이스 꾹 → 놓으면 슛 · Q 크로스오버 · E 비하인드 백 · R 비트윈 더 레그 · F/우클릭 레이업 · H 힌트</div>
+  <div id="help">마우스 조준 · WASD 이동 · Shift 달리기 · 클릭/스페이스 꾹 → 놓으면 슛 · H 힌트<br>Q 크로스오버 · E 비하인드 백 · R 비트윈 더 레그 · F/우클릭 레이업 · Z 스텝백 · X 누른 채 슛 = 페이드어웨이</div>
   <div id="bar"><div id="fill"></div><div id="ideal"></div></div>
 </div>
 <div id="overlay"><div id="title">🏀 1인칭 1대1</div><div id="sub">클릭해서 시작<br>수비수를 따돌리고 90초 안에 최대한 많이 넣으세요<br>마우스: 시선 (골대 기준 좌우 ±57°) · WASD: 이동 · 하얀 막대 = 적정 파워</div></div>

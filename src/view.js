@@ -90,7 +90,9 @@ function viewmodel(s, viewer) {
   if (holder) {
     const bounce = Math.pow(Math.abs(Math.sin(Math.PI * b.dribPhase)), 0.8);
     let h = p.hand, bp;
-    if (p.layup) {
+    if (p.shotMove) {                                                // 스텝백: 공을 가슴으로 끌어당김
+      const u = Math.min(1, p.shotMove.t / p.shotMove.dur); bp = V(0.1 + 0.2 * h * (1 - u), -0.55 + 0.4 * sstep(u), -0.7 + 0.15 * u); out.both = true;
+    } else if (p.layup) {
       const u = Math.min(1, p.layup.t / 0.46);                       // 공을 위로 들어올림
       bp = V(0.12, -0.45 + 1.0 * sstep(u), -0.55 - 0.15 * u); out.both = true;
     } else if (p.charging) {
@@ -181,6 +183,8 @@ export function createView(canvas) {
       else { lg.rotation.x = 0.5 * sn; rg.rotation.x = -0.5 * sn; }
       rig.rotation.z = -0.12 * sg * sn;
     }
+    if (p.shotMove) { const u = Math.min(1, p.shotMove.t / p.shotMove.dur), sn = Math.sin(Math.PI * u); lg.rotation.x = 0.6 * sn; rg.rotation.x = -0.6 * sn; m.rotation.x = -0.1 * sn; }
+    if (p.fade) { const sn = Math.sin(Math.PI * Math.min(1, p.fade.t / 0.5)); rg.rotation.x = -0.7 * sn; lg.rotation.x = 0.35 * sn; m.rotation.x = -0.28 * sn; }
     if (p.layup && p.jumpY > 0) { rg.rotation.x = -1.25; lg.rotation.x = 0.3; }                   // 점프: 오른 무릎을 들어올림
     if (p.stun > 0) m.rotation.x = -0.4 * Math.min(1, p.stun * 4);                                // 발목 꺾여 뒤로 휘청
     m.position.y = p.jumpY;
@@ -195,9 +199,11 @@ export function createView(canvas) {
     render(s, viewer) {
       const me = s.players[viewer], other = s.players[1 - viewer], sp = Math.hypot(me.vx, me.vz);
       const bob = Math.sin(s.t * 9) * Math.min(1, sp / 4) * 0.025;
-      let roll = 0, shift = 0, dip = 0;
+      let roll = 0, shift = 0, dip = 0, pitchAdd = 0;
       if (me.move) { const u = Math.min(1, me.move.t / me.move.dur), sn = Math.sin(Math.PI * u), sg = me.move.sgn; roll = -sg * 0.07 * sn; shift = sg * 0.12 * sn; dip = -0.07 * sn; }
-      camera.position.set(-me.x, C.EYE + bob + me.jumpY, me.z); camera.rotation.set(me.pitch, Math.PI - me.yaw, roll);
+      if (me.shotMove) { const u = Math.min(1, me.shotMove.t / me.shotMove.dur), sn = Math.sin(Math.PI * u); dip = -0.06 * sn; pitchAdd = 0.05 * sn; }
+      if (me.fade) { const u = Math.min(1, me.fade.t / 0.5), sn = Math.sin(Math.PI * u); pitchAdd = 0.22 * sn; roll = 0.04 * sn; }   // 뒤로 젖혀지는 시선
+      camera.position.set(-me.x, C.EYE + bob + me.jumpY, me.z); camera.rotation.set(me.pitch + pitchAdd, Math.PI - me.yaw, roll);
       camera.translateX(-shift); camera.translateY(dip);                       // (x 미러링 때문에 부호 반전)
       camera.updateMatrixWorld(true);
 

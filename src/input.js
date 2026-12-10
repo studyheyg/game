@@ -25,7 +25,9 @@ export function createInput(canvas) {
         aim: arrowAim(), pitch: arrowPitch(),
         fire: mouse || !!k.Space, sprint: !!(k.ShiftLeft || k.ShiftRight),
         move: k.KeyQ ? 1 : k.KeyE ? 2 : k.KeyR ? 3 : 0,       // Q 크로스오버 / E 비하인드 백 / R 비트윈 더 레그
-        layup: rmouse || !!k.KeyF                              // 우클릭 또는 F: 레이업
+        layup: rmouse || !!k.KeyF,                             // 우클릭 또는 F: 레이업
+        stepback: !!k.KeyZ,                                    // Z: 스텝백 (뒤로 물러나며 슛 자세)
+        fade: !!k.KeyX                                         // X를 누른 채 슛을 놓으면 페이드어웨이
       };
     }
   };
