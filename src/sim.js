@@ -23,6 +23,7 @@ export const SHOTMOVES = {
   fade: { dur: 0.50, delay: 0.20, speed: 1.6, window: 2.0 }
 };
 export const STEPBACK = { contestMul: 0.8 };
+export const UNLIMITED = { 1: true };         // 제한 없는 기술: 크로스오버
 export const TECH_USES = 1;                     // 드리블 기술 3종 + 스텝백/페이드어웨이: 한 번의 공격(포제션)당 각 기술 사용 횟수
 export const freshUsed = () => ({ 1: 0, 2: 0, 3: 0, stepback: 0, fade: 0 });
 export const FADE = { dur: 0.5, speed: 2.6, jump: 0.38, contestMul: 0.45 };
@@ -243,7 +244,7 @@ export function step(s, cmds, dt) {
     if (holding && c.layup && !p.wasLayup && !p.layup && !p.charging && !p.shotMove && !p.fade && dRim <= LAYUP.maxDist && dRim >= LAYUP.minDist) startLayup(s, i);
     p.wasLayup = !!c.layup;
     const free = holding && !p.layup && !p.charging && !p.move && !p.shotMove && !p.fade && p.moveCd <= 0;
-    const tryTech = (key, start) => { if (p.used[key] >= TECH_USES) s.events.push({ type: "denied", who: i, name: TECH_NAME[key] }); else start(); };   // 공격 한 번에 기술당 1회
+    const tryTech = (key, start) => { if (!UNLIMITED[key] && p.used[key] >= TECH_USES) s.events.push({ type: "denied", who: i, name: TECH_NAME[key] }); else start(); };   // 공격 한 번에 기술당 1회
     if (free && c.move && c.move !== p.wasMove && MOVES[c.move]) tryTech(c.move, () => startMove(s, i, c.move));
     p.wasMove = c.move || 0;
     if (free && c.stepback && !p.wasStep && dRim > 1.5) tryTech("stepback", () => startShotMove(s, i, "stepback"));

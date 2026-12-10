@@ -74,7 +74,7 @@ function offense(ai, s, idx, dt) {
   const dx = o.spot[0] - me.x, dz = o.spot[1] - me.z, dist = Math.hypot(dx, dz), arrived = dist < 0.4 || o.t > 6;
   if (!arrived) {
     const [mx, mz] = toLocal(me, dx / dist, dz / dist); cmd.mx = mx; cmd.mz = mz; cmd.sprint = dist > 3;
-    const avail = [1, 2, 3].filter(k => me.used[k] < 1);                // 드리블 기술은 공격당 종류별 1회 → 남은 것 중에서 고름
+    const avail = [1, 2, 3].filter(k => k === 1 || me.used[k] < 1);                // 드리블 기술은 공격당 종류별 1회 → 남은 것 중에서 고름
     if (avail.length && dd < 2.4 && o.moveCd <= 0 && !me.move && ai.rnd() < 1.5 * dt) { cmd.move = avail[Math.floor(ai.rnd() * avail.length)]; o.moveCd = 1.0 + ai.rnd() * 1.2; }
     return cmd;
   }

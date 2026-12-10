@@ -1,5 +1,5 @@
 import * as C from "./const.js";
-import { createState, step, power, idealPower, setupPossession, SHOTMOVES, TECH_USES } from "./sim.js";
+import { createState, step, power, idealPower, setupPossession, SHOTMOVES, TECH_USES, UNLIMITED } from "./sim.js";
 import { createAI, think } from "./ai.js";
 import { createInput } from "./input.js";
 import { createView } from "./view.js";
@@ -49,7 +49,7 @@ function handleEvents() {
 function showOverlay(title, sub, buttons) {
   $("title").textContent = title; $("sub").innerHTML = sub; $("btns").style.display = buttons ? "flex" : "none"; $("overlay").style.display = "flex";
 }
-const MENU_SUB = "마우스: 시선 (락온 ±57°) · WASD 이동 · Shift 달리기<br>공격: 클릭/스페이스 슛 · Q/E/R 드리블 · Z 스텝백 · X 페이드어웨이 (각 기술은 공격당 1회) · F/우클릭 레이업<br>수비: 클릭/스페이스 스틸 · F/우클릭 블락 점프";
+const MENU_SUB = "마우스: 시선 (락온 ±57°) · WASD 이동 · Shift 달리기<br>공격: 클릭/스페이스 슛 · Q/E/R 드리블 · Z 스텝백 · X 페이드어웨이 (크로스오버 제외, 기술은 공격당 1회) · F/우클릭 레이업<br>수비: 클릭/스페이스 스틸 · F/우클릭 블락 점프";
 function endGame() {
   mode = "over"; running = false;
   const [a, b] = state.score; if (a > bestOf(gameMode)) localStorage["bb1v1Best_" + gameMode] = a;
@@ -74,7 +74,7 @@ addEventListener("keydown", e => { if (e.code === "KeyH") hint = !hint; });
 showOverlay("🏀 1인칭 1대1", MENU_SUB, true);
 
 const HELP = {
-  off: "마우스 조준 · WASD 이동 · Shift 달리기 · 클릭/스페이스 꾹 → 놓으면 슛 · H 힌트<br>Q 크로스오버 · E 비하인드 백 · R 비트윈 더 레그 · Z 스텝백 · X 페이드어웨이 (동작 후 슛 타임에 쏘기, 기술은 공격당 1회씩) · F/우클릭 레이업",
+  off: "마우스 조준 · WASD 이동 · Shift 달리기 · 클릭/스페이스 꾹 → 놓으면 슛 · H 힌트<br>Q 크로스오버 · E 비하인드 백 · R 비트윈 더 레그 · Z 스텝백 · X 페이드어웨이 (동작 후 슛 타임에 쏘기, 크로스오버 외 기술은 공격당 1회씩) · F/우클릭 레이업",
   def: "수비 중 — WASD 이동 · Shift 달리기<br>클릭/스페이스 스틸(손 뻗기, 성공 시 공격권) · F/우클릭 블락 점프 (슛 타이밍에 맞춰!)"
 };
 const TECHS = [1, 2, 3, "stepback", "fade"];
@@ -94,7 +94,7 @@ function hud() {
   if (capT > 0) { capT -= 1 / 60; if (capT < 0.4) $("caption").style.opacity = Math.max(0, capT / 0.4); }
   // 기술 사용 현황 / 슛 타임
   $("tech").style.display = off ? "flex" : "none";
-  if (off) for (const k of TECHS) $("t_" + k).classList.toggle("used", p.used[k] >= TECH_USES);
+  if (off) for (const k of TECHS) $("t_" + k).classList.toggle("used", !UNLIMITED[k] && p.used[k] >= TECH_USES);
   const sk = p.shotKind, spec = sk && SHOTMOVES[sk], win = off && spec && p.kindT > 0 && state.ball.mode === "held" && state.ball.holder === ME;
   $("shotwin").style.display = win ? "block" : "none";
   if (win) { $("shotwin_t").textContent = `${sk === "fade" ? "페이드어웨이" : "스텝백"} — 슛 타임!`; $("shotwin_f").style.width = Math.min(100, p.kindT / (spec.dur + spec.window) * 100) + "%"; }
