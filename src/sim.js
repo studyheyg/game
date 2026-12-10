@@ -237,9 +237,9 @@ export function step(s, cmds, dt) {
     p.moveCd = Math.max(0, p.moveCd - dt); p.release = Math.max(0, p.release - dt); p.stun = Math.max(0, p.stun - dt); p.kindT = Math.max(0, p.kindT - dt); p.stealCd = Math.max(0, p.stealCd - dt); p.blockCd = Math.max(0, p.blockCd - dt);
     const holding = b.mode === "held" && b.holder === i && s.phase === "live";
     const dRim = Math.hypot(p.x, C.RIM_Z - p.z);
-    // 락온: 공격은 골대, 수비는 상대를 바라봄. 마우스(aim)는 그 기준 ±AIM_LIMIT
+    // 락온: 공격은 골대, 수비는 상대를 바라봄. 마우스(aim)는 그 기준 360° 자유 회전
     const base = i === s.offense ? Math.atan2(0 - p.x, C.RIM_Z - p.z) : Math.atan2(o.x - p.x, o.z - p.z);
-    p.aim = p.layup ? 0 : clamp(c.aim, -C.AIM_LIMIT, C.AIM_LIMIT);
+    p.aim = p.layup ? 0 : Math.atan2(Math.sin(c.aim), Math.cos(c.aim));
     p.yaw = base + p.aim; p.pitch = p.layup ? 0.5 : clamp(c.pitch, -1.1, 1.2);
 
     if (holding && c.layup && !p.wasLayup && !p.layup && !p.charging && !p.shotMove && !p.fade && dRim <= LAYUP.maxDist && dRim >= LAYUP.minDist) startLayup(s, i);

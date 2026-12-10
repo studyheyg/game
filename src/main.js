@@ -49,7 +49,7 @@ function handleEvents() {
 function showOverlay(title, sub, buttons) {
   $("title").textContent = title; $("sub").innerHTML = sub; $("btns").style.display = buttons === true ? "flex" : "none"; $("btns2").style.display = buttons === "pause" ? "flex" : "none"; $("colors").style.display = buttons === true ? "flex" : "none"; $("overlay").style.display = "flex";
 }
-const MENU_SUB = "마우스: 시선 (락온 ±57°) · WASD 이동 · Shift 달리기<br>공격: 클릭/스페이스 슛 · Q/E/R 드리블 · Z 스텝백 · X 페이드어웨이 (크로스오버 제외, 기술은 공격당 1회) · F/우클릭 레이업<br>수비: 클릭/스페이스 스틸 · F/우클릭 블락 점프";
+const MENU_SUB = "마우스: 시선 (360° 자유 회전) · WASD 이동 · Shift 달리기<br>공격: 클릭/스페이스 슛 · Q/E/R 드리블 · Z 스텝백 · X 페이드어웨이 (크로스오버 제외, 기술은 공격당 1회) · F/우클릭 레이업<br>수비: 클릭/스페이스 스틸 · F/우클릭 블락 점프";
 function endGame() {
   mode = "over"; running = false;
   const [a, b] = state.score; if (a > bestOf(gameMode)) localStorage["bb1v1Best_" + gameMode] = a;

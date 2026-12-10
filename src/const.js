@@ -5,5 +5,5 @@ export const EYE = 1.7, RELEASE_Y = 1.95;
 export const THREE_PT = 6.75;
 export const GAME_TIME = 90;
 export const FIXED_DT = 1 / 120;
-export const AIM_LIMIT = 1.0;            // 락온 기준 좌우 시선 한계(rad)
+export const AIM_LIMIT = Math.PI;        // 락온 기준 시선 범위: ±180° = 360° 전방위(끝에서 이어서 계속 회전)
 export const COURT = { xMin: -7, xMax: 7, zMin: 1, zMax: 12.4 };
