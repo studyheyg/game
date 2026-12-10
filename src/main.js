@@ -47,7 +47,7 @@ function handleEvents() {
 }
 
 function showOverlay(title, sub, buttons) {
-  $("title").textContent = title; $("sub").innerHTML = sub; $("btns").style.display = buttons === true ? "flex" : "none"; $("btns2").style.display = buttons === "pause" ? "flex" : "none"; $("overlay").style.display = "flex";
+  $("title").textContent = title; $("sub").innerHTML = sub; $("btns").style.display = buttons === true ? "flex" : "none"; $("btns2").style.display = buttons === "pause" ? "flex" : "none"; $("colors").style.display = buttons === true ? "flex" : "none"; $("overlay").style.display = "flex";
 }
 const MENU_SUB = "마우스: 시선 (락온 ±57°) · WASD 이동 · Shift 달리기<br>공격: 클릭/스페이스 슛 · Q/E/R 드리블 · Z 스텝백 · X 페이드어웨이 (크로스오버 제외, 기술은 공격당 1회) · F/우클릭 레이업<br>수비: 클릭/스페이스 스틸 · F/우클릭 블락 점프";
 function endGame() {
@@ -66,6 +66,10 @@ function start(m) {
 }
 $("b1").addEventListener("mousedown", e => { e.stopPropagation(); if (mode !== "paused") start("offense"); else start(); });
 $("b2").addEventListener("mousedown", e => { e.stopPropagation(); if (mode !== "paused") start("alternate"); else start(); });
+const colorBtns = [...document.querySelectorAll("#colors button")];
+function setBall(c) { localStorage.bb1v1Ball = c; view.setBallColor(c); colorBtns.forEach(b => b.classList.toggle("sel", b.dataset.c === c)); }
+colorBtns.forEach(b => b.addEventListener("mousedown", e => { e.stopPropagation(); setBall(b.dataset.c); }));
+setBall(colorBtns.some(b => b.dataset.c === localStorage.bb1v1Ball) ? localStorage.bb1v1Ball : "#e0661c");
 $("b3").addEventListener("mousedown", e => { e.stopPropagation(); start(); });
 $("b4").addEventListener("mousedown", e => { e.stopPropagation(); mode = "restart"; start(gameMode); });   // 같은 모드로 점수/시간/AI 전부 초기화
 $("b5").addEventListener("mousedown", e => { e.stopPropagation(); mode = "menu"; showOverlay("🏀 1인칭 1대1", MENU_SUB, true); });
