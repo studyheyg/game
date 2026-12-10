@@ -12,9 +12,10 @@ export const emptyCmd = () => ({ mx: 0, mz: 0, aim: 0, pitch: 0.12, fire: false,
 
 // 드리블 기술: 1 크로스오버, 2 비하인드 백, 3 비트윈 더 레그
 export const MOVES = {
-  1: { name: "crossover", dur: 0.30, side: 4.2, fwd: 1.0, ankle: 0.55 },
-  2: { name: "behind", dur: 0.45, side: 3.0, fwd: 2.2, ankle: 0.45 },
-  3: { name: "between", dur: 0.38, side: 2.2, fwd: 3.0, ankle: 0.50 }
+  // delay: 준비 동작(텀) 비율 — 이 동안은 제자리에서 공을 잡고 자세를 낮춘다 / swAt: 공이 반대 손으로 넘어가는 시점 / ankleAt: 수비 속임수 판정 시점
+  1: { name: "crossover", dur: 0.30, side: 4.2, fwd: 1.0, ankle: 0.55, delay: 0.0, swAt: 0.5, ankleAt: 0.0 },
+  2: { name: "behind", dur: 0.62, side: 3.0, fwd: 2.2, ankle: 0.45, delay: 0.30, swAt: 0.62, ankleAt: 0.30 },
+  3: { name: "between", dur: 0.66, side: 2.2, fwd: 3.0, ankle: 0.50, delay: 0.28, swAt: 0.55, ankleAt: 0.28 }
 };
 export const STEPBACK = { dur: 0.30, speed: 5.0, kindWindow: 2.0, contestMul: 0.8 };
 export const FADE = { dur: 0.5, speed: 2.6, jump: 0.38, contestMul: 0.45 };
@@ -123,17 +124,22 @@ function shoot(s, i, fade) {
 
 // ---------- 드리블 기술 ----------
 function startMove(s, i, type) {
-  const p = s.players[i], d = s.players[1 - i], spec = MOVES[type];
-  p.move = { type, t: 0, dur: spec.dur, sgn: -p.hand, sw: false };    // 새 손 쪽으로 이동
+  const p = s.players[i], spec = MOVES[type];
+  p.move = { type, t: 0, dur: spec.dur, sgn: -p.hand, sw: false, ank: spec.ankleAt <= 0 };    // 새 손 쪽으로 이동
   s.events.push({ type: "move", move: type, who: i });
-  // 수비수가 반대로 쏠려 있으면 발목 꺾기
-  const [rx, rz] = rightOf(p.yaw), sx = rx * p.move.sgn, sz = rz * p.move.sgn;
+  if (p.move.ank) ankleCheck(s, i);
+}
+// 수비수가 반대로 쏠려 있으면 발목 꺾기 (텀이 있는 기술은 실제로 치고 나가는 시점에 판정)
+function ankleCheck(s, i) {
+  const p = s.players[i], d = s.players[1 - i], m = p.move, spec = MOVES[m.type];
+  const [rx, rz] = rightOf(p.yaw), sx = rx * m.sgn, sz = rz * m.sgn;
   const dd = Math.hypot(d.x - p.x, d.z - p.z), dvs = d.vx * sx + d.vz * sz;
   const chance = spec.ankle * clamp(1.25 - dd / 2.0, 0, 1) * (dvs < 0.4 ? 1 : 0.35);
   if (dd < 2.2 && s.rnd() < chance) { d.stun = 0.8; s.events.push({ type: "ankle", who: 1 - i }); }
 }
 function moveVelocity(p) {
-  const m = p.move, spec = MOVES[m.type], u = Math.min(1, m.t / m.dur), bell = Math.sin(Math.PI * u);
+  const m = p.move, spec = MOVES[m.type], u = Math.min(1, m.t / m.dur);
+  const bell = Math.sin(Math.PI * clamp((u - spec.delay) / (1 - spec.delay), 0, 1));         // 준비 동작 동안은 속도 0
   const [fx, fz] = fwdOf(p.yaw), [rx, rz] = rightOf(p.yaw), sg = m.sgn * spec.side * bell, fw = spec.fwd * bell;
   return [rx * sg + fx * fw, rz * sg + fz * fw];
 }
@@ -262,7 +268,9 @@ export function step(s, cmds, dt) {
       } else if (p.move) {
         const mv = moveVelocity(p); tx = mv[0] + tx * 0.25; tz = mv[1] + tz * 0.25; rate = 18;
         p.move.t += dt;
-        if (!p.move.sw && p.move.t >= p.move.dur * 0.5) { p.move.sw = true; p.hand = -p.hand; }
+        const mspec = MOVES[p.move.type];
+        if (!p.move.ank && p.move.t >= mspec.ankleAt * p.move.dur) { p.move.ank = true; ankleCheck(s, i); }
+        if (!p.move.sw && p.move.t >= p.move.dur * mspec.swAt) { p.move.sw = true; p.hand = -p.hand; }
         if (p.move.t >= p.move.dur) { p.move = null; p.moveCd = 0.08; }
       }
       const a = Math.min(1, rate * dt);
