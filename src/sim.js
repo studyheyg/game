@@ -329,7 +329,7 @@ export function step(s, cmds, dt) {
     const speed = Math.hypot(b.vx, b.vy, b.vz);
     if (s.phase === "live" && ((b.scored && b.y < C.RIM_Y - 0.6) || (b.age > 0.4 && floor) || (!b.scored && b.age > 0.5 && b.vy < 0 && b.y < C.RIM_Y - 0.4) || b.age > 2.5)) {   // 득점 후 네트를 빠져나오거나, 실패한 공이 림 아래로 떨어지거나, 바닥에 닿거나, 2.5초 지나면 공격 종료
       if (!b.scored && !b.blocked) s.events.push({ type: "miss", who: b.shooter });
-      s.nextOff = s.mode === "alternate" ? 1 - s.offense : 0;
+      s.nextOff = s.mode === "alternate" ? (b.scored ? s.offense : 1 - s.offense) : 0;   // 득점하면 그 선수가 계속 공격, 실패/블락이면 수비가 공격권
       s.phase = "reset"; s.resetT = RESET_WAIT;
     }
   }
