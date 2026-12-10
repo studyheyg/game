@@ -30,19 +30,90 @@ function ballTexture() {
 }
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8, ...o });
 
-function makePlayer(color) {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.2, 0.75, 16), mat(color)); body.position.y = 1.2;
-  const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.13, 0.85, 12), mat("#222")); legs.position.y = 0.43;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), mat("#c68a64")); head.position.y = 1.78;
-  g.add(body, legs, head);
+const SKIN = "#c68a64";
+function cyl(r0, r1, color) { const m = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, 1, 12), mat(color)); return m; }
+
+// 전신 모델. own=true 이면 머리/팔은 숨김(1인칭에서는 별도의 팔 리그를 사용)
+function makePlayer(color, own) {
+  const g = new THREE.Group(), rig = new THREE.Group(); rig.position.z = -0.14; g.add(rig);   // 카메라가 가슴 앞에 오도록 몸을 살짝 뒤로
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.42, 6, 14), mat(color)); torso.scale.z = 0.75; torso.position.y = 1.08;
+  const shorts = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.23, 0.26, 14), mat("#1c2230")); shorts.position.y = 0.86;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), mat(SKIN)); head.position.y = 1.78; head.visible = !own;
+  rig.add(torso, shorts, head);
+  const legs = [];
+  for (const sx of [-1, 1]) {
+    const pivot = new THREE.Group(); pivot.position.set(sx * 0.1, 0.84, 0);
+    const leg = cyl(0.085, 0.065, SKIN); leg.scale.y = 0.78; leg.position.y = -0.39;
+    const sock = cyl(0.07, 0.07, "#f2f2f2"); sock.scale.y = 0.2; sock.position.y = -0.66;
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.08, 0.27), mat("#f5f5f5")); shoe.position.set(0, -0.8, 0.06);
+    pivot.add(leg, sock, shoe); rig.add(pivot); legs.push(pivot);
+  }
   const arms = [];
   for (const sx of [-1, 1]) {
     const pivot = new THREE.Group(); pivot.position.set(sx * 0.3, 1.5, 0);
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.05, 0.7, 8), mat("#c68a64")); arm.position.y = -0.3; pivot.add(arm);
-    g.add(pivot); arms.push(pivot);
+    const arm = cyl(0.06, 0.05, SKIN); arm.scale.y = 0.7; arm.position.y = -0.3; pivot.add(arm);
+    pivot.visible = !own; rig.add(pivot); arms.push(pivot);
   }
-  g.userData.arms = arms; return g;
+  Object.assign(g.userData, { legs, arms, head, rig }); return g;
+}
+
+// 1인칭 팔 (2본 IK). 카메라의 자식으로 붙여 카메라 좌표계(x 오른쪽, y 위, -z 전방)에서 계산
+const L1 = 0.5, L2 = 0.48;
+function makeArm() {
+  const g = new THREE.Group();
+  const upper = cyl(0.05, 0.042, SKIN), fore = cyl(0.042, 0.035, SKIN), band = cyl(0.046, 0.046, "#f2f2f2");
+  const hand = new THREE.Mesh(new THREE.SphereGeometry(0.065, 14, 10), mat(SKIN)); hand.scale.set(1, 0.55, 1.25);
+  g.add(upper, fore, band, hand); g.userData = { upper, fore, band, hand }; return g;
+}
+const _y = new THREE.Vector3(0, 1, 0), _q = new THREE.Quaternion();
+function segment(m, a, b, frac = 1) {
+  const v = new THREE.Vector3().subVectors(b, a), len = v.length() || 1e-4;
+  m.position.copy(a).addScaledVector(v, 0.5 * frac); m.scale.y = len * frac; m.quaternion.copy(_q.setFromUnitVectors(_y, v.normalize()));
+}
+function poseArm(arm, shoulder, target, pole) {
+  const u = arm.userData, v = new THREE.Vector3().subVectors(target, shoulder);
+  let d = THREE.MathUtils.clamp(v.length(), 0.25, L1 + L2 - 0.01); const dir = v.normalize();
+  const a = (L1 * L1 - L2 * L2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+  const pp = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize();
+  const elbow = shoulder.clone().addScaledVector(dir, a).addScaledVector(pp, h), hand = shoulder.clone().addScaledVector(dir, d);
+  segment(u.upper, shoulder, elbow); segment(u.fore, elbow, hand);
+  segment(u.band, hand.clone().addScaledVector(elbow.clone().sub(hand).normalize(), 0.09), hand.clone().addScaledVector(elbow.clone().sub(hand).normalize(), 0.05));
+  u.hand.position.copy(hand); u.hand.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
+}
+const sstep = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+
+// 이 화면의 플레이어가 보는 공/손 위치(카메라 좌표). 시뮬 상태에서 파생되는 연출 전용 값.
+function viewmodel(s, viewer) {
+  const p = s.players[viewer], b = s.ball, V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const out = { ball: null, hr: V(0.28, -0.5, -0.42), hl: V(-0.28, -0.5, -0.42), both: false };
+  const holder = b.mode === "held" && b.holder === viewer;
+  if (holder) {
+    const bounce = Math.pow(Math.abs(Math.sin(Math.PI * b.dribPhase)), 0.8);
+    let h = p.hand, bp;
+    if (p.layup) {
+      const u = Math.min(1, p.layup.t / 0.46);                       // 공을 위로 들어올림
+      bp = V(0.12, -0.45 + 1.0 * sstep(u), -0.55 - 0.15 * u); out.both = true;
+    } else if (p.charging) {
+      bp = V(0.04, -0.15 + 0.3 * Math.min(1, (p.chargeT % 2 < 1 ? p.chargeT % 2 : 2 - p.chargeT % 2)), -0.55); out.both = true;
+    } else if (p.move) {
+      const m = p.move, u = Math.min(1, m.t / m.dur), h0 = m.sw ? -p.hand : p.hand, sn = Math.sin(Math.PI * u), cs = Math.cos(Math.PI * u);
+      h = h0;
+      if (m.type === 1) bp = V(0.3 * h0 * cs, -0.55 - 0.2 * sn, -0.75 + 0.25 * sn);               // 크로스오버: 몸 앞을 낮게 가로지름
+      else if (m.type === 3) bp = V(0.3 * h0 * cs, -0.55 - 0.6 * sn, -0.75 + 0.2 * sn);           // 비트윈 더 레그: 아래로 사라졌다가 반대편
+      else bp = V(0.3 * h0 * cs + 0.38 * h0 * sn, -0.6 - 0.15 * sn, -0.75 + 1.3 * sn);            // 비하인드 백: 몸 뒤(카메라 뒤)로
+    } else bp = V(0.3 * h, -0.62 + 0.36 * bounce, -0.75);
+    out.ball = bp;
+    if (out.both) { out.hr = bp.clone().add(V(0.11, -0.02, 0.05)); out.hl = bp.clone().add(V(-0.11, -0.02, 0.05)); }
+    else {
+      const dh = bp.clone().add(V(0, 0.15, 0.02)); dh.z = Math.min(dh.z, -0.18);
+      const off = V(-0.3 * h, -0.45, -0.42);
+      if (h > 0) { out.hr = dh; out.hl = off; } else { out.hl = dh; out.hr = off; }
+    }
+  } else if (p.release > 0) {                                        // 슛 직후 팔로스루
+    const u = 1 - p.release / 0.5, up = Math.sin(Math.PI * Math.min(1, u * 1.1));
+    out.hr = V(0.1, -0.15 + 0.5 * up, -0.65); out.hl = V(-0.12, -0.2 + 0.4 * up, -0.6);
+  }
+  return out;
 }
 
 export function createView(canvas) {
@@ -84,31 +155,67 @@ export function createView(canvas) {
   // 공 + 그림자
   const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(C.BALL_R, 24, 16), new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.7 })); scene.add(ballMesh);
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.14, 16), new THREE.MeshBasicMaterial({ color: 0, transparent: true, opacity: 0.35 })); shadow.rotation.x = -Math.PI / 2; scene.add(shadow);
-  const mePlayers = [makePlayer("#2f6fdb"), makePlayer("#d9392b")]; mePlayers.forEach(p => scene.add(p));
+  const bodies = [makePlayer("#2f6fdb", true), makePlayer("#d9392b", false)];   // [0]=파랑(나), [1]=빨강(상대). 시점 주인이면 own 처리
+  bodies.forEach(m => scene.add(m));
+  scene.add(camera);
+  const arm1 = makeArm(), arm2 = makeArm(); camera.add(arm1, arm2);                // 오른팔, 왼팔
+  const SH_R = new THREE.Vector3(0.24, -0.3, 0.04), SH_L = new THREE.Vector3(-0.24, -0.3, 0.04);
+  const POLE_R = new THREE.Vector3(0.6, -1, 0.3), POLE_L = new THREE.Vector3(-0.6, -1, 0.3);
 
   function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
   addEventListener("resize", resize); resize();
 
+  // 다리/몸 애니메이션: 이동 속도(앞뒤/좌우)에 따라 스윙, 드리블 기술/레이업/스턴 연출
+  function animateBody(m, p, s) {
+    const [lg, rg] = m.userData.legs, rig = m.userData.rig;
+    const sp = Math.hypot(p.vx, p.vz), fwdV = p.vx * Math.sin(p.yaw) + p.vz * Math.cos(p.yaw), sideV = p.vx * Math.cos(p.yaw) - p.vz * Math.sin(p.yaw);
+    const ph = s.t * (6 + sp * 1.2), amp = Math.min(1, sp / 4), af = Math.abs(fwdV) / (sp + 1e-3), as = Math.abs(sideV) / (sp + 1e-3);
+    const sw = Math.sin(ph) * amp;
+    lg.rotation.set(sw * 0.7 * af * Math.sign(fwdV || 1), 0, sw * 0.4 * as);
+    rg.rotation.set(-sw * 0.7 * af * Math.sign(fwdV || 1), 0, sw * 0.4 * as);
+    m.rotation.x = 0; rig.position.y = 0; rig.rotation.x = 0;
+    if (p.move) {
+      const u = Math.min(1, p.move.t / p.move.dur), sn = Math.sin(Math.PI * u), sg = p.move.sgn;
+      if (p.move.type === 3) { lg.rotation.x = 0.9 * sn; rg.rotation.x = -0.6 * sn; }             // 공이 지나가도록 다리를 벌림
+      else if (p.move.type === 1) { (sg > 0 ? rg : lg).rotation.z = 0.55 * sn * sg; (sg > 0 ? lg : rg).rotation.z = -0.2 * sn * sg; }
+      else { lg.rotation.x = 0.5 * sn; rg.rotation.x = -0.5 * sn; }
+      rig.rotation.z = -0.12 * sg * sn;
+    }
+    if (p.layup && p.jumpY > 0) { rg.rotation.x = -1.25; lg.rotation.x = 0.3; }                   // 점프: 오른 무릎을 들어올림
+    if (p.stun > 0) m.rotation.x = -0.4 * Math.min(1, p.stun * 4);                                // 발목 꺾여 뒤로 휘청
+    m.position.y = p.jumpY;
+  }
+  function stance(m, p, foe, s) {                                                                  // 상대 팔 자세 (수비 스탠스 / 슛 블락)
+    const near = Math.hypot(p.x - foe.x, p.z - foe.z) < 3, raise = near && (foe.charging || (foe.layup && foe.jumpY > 0)) ? 1 : 0;
+    m.userData.arms.forEach((a, i) => { a.rotation.x = -Math.PI * (0.35 + 0.55 * raise); a.rotation.z = (i ? -1 : 1) * (0.5 - 0.35 * raise); });
+  }
+
   // viewer: 이 화면을 보는 플레이어 index (온라인에선 자기 번호)
   return {
     render(s, viewer) {
-      const me = s.players[viewer], other = s.players[1 - viewer], bob = Math.sin(s.t * 9) * Math.min(1, Math.hypot(me.vx, me.vz) / 4) * 0.025;
-      camera.position.set(-me.x, C.EYE + bob, me.z); camera.rotation.set(me.pitch, Math.PI - me.yaw, 0);
-      mePlayers[viewer].visible = false;
-      const o = mePlayers[1 - viewer]; o.position.set(-other.x, 0, other.z); o.rotation.y = -other.yaw;
-      const raise = s.players[s.offense === viewer ? viewer : 1 - viewer].charging ? 1 : 0;   // 슛 시도 시 수비 팔 올리기
-      o.userData.arms.forEach(a => { a.rotation.x = (s.offense === viewer) ? -Math.PI * (0.2 + 0.7 * raise) : 0; });
-      const b = s.ball; ballMesh.rotation.set(b.spin, 0, b.spin * 0.5);
-      if (b.mode === "held" && b.holder === viewer) {
-        // 뷰모델: 카메라 기준 위치에서 드리블 (시야 안에 보이도록 연출). 시뮬 위치는 판정용.
-        camera.updateMatrixWorld();
-        const h = Math.pow(Math.abs(Math.sin(Math.PI * b.dribPhase)), 0.8), ch = me.charging ? 1 : 0;
-        const lp = new THREE.Vector3(0.3 - 0.22 * ch, -0.62 + 0.36 * h + 0.62 * ch, -0.75 + 0.2 * ch);
-        ballMesh.position.copy(camera.localToWorld(lp)); shadow.visible = false;
-      } else {
+      const me = s.players[viewer], other = s.players[1 - viewer], sp = Math.hypot(me.vx, me.vz);
+      const bob = Math.sin(s.t * 9) * Math.min(1, sp / 4) * 0.025;
+      let roll = 0, shift = 0, dip = 0;
+      if (me.move) { const u = Math.min(1, me.move.t / me.move.dur), sn = Math.sin(Math.PI * u), sg = me.move.sgn; roll = -sg * 0.07 * sn; shift = sg * 0.12 * sn; dip = -0.07 * sn; }
+      camera.position.set(-me.x, C.EYE + bob + me.jumpY, me.z); camera.rotation.set(me.pitch, Math.PI - me.yaw, roll);
+      camera.translateX(-shift); camera.translateY(dip);                       // (x 미러링 때문에 부호 반전)
+      camera.updateMatrixWorld(true);
+
+      // 몸체: 내 몸은 머리/팔 없이(1인칭 팔은 별도), 아래를 보면 가슴/다리/신발이 보임
+      const mine = bodies[viewer], theirs = bodies[1 - viewer];
+      mine.userData.head.visible = false; mine.userData.arms.forEach(a => (a.visible = false));
+      mine.position.set(-me.x, 0, me.z); mine.rotation.y = -me.yaw; animateBody(mine, me, s);
+      theirs.userData.head.visible = true; theirs.userData.arms.forEach(a => (a.visible = true));
+      theirs.position.set(-other.x, 0, other.z); theirs.rotation.y = -other.yaw; animateBody(theirs, other, s); stance(theirs, other, me, s);
+
+      // 공 + 팔
+      const b = s.ball, vm = viewmodel(s, viewer); ballMesh.rotation.set(b.spin, 0, b.spin * 0.5);
+      if (vm.ball) { ballMesh.position.copy(camera.localToWorld(vm.ball.clone())); shadow.visible = false; }
+      else {
         ballMesh.position.set(-b.x, b.y, b.z); shadow.visible = true;
         shadow.position.set(-b.x, 0.03, b.z); const k = Math.max(0.3, 1 - b.y / 5); shadow.scale.set(k, k, k);
       }
+      poseArm(arm1, SH_R, vm.hr, POLE_R); poseArm(arm2, SH_L, vm.hl, POLE_L);
       renderer.render(scene, camera);
     }
   };

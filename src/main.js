@@ -22,7 +22,11 @@ function handleEvents() {
     else if (e.type === "dribble") beep(90, 0.07, "sine", 0.15);
     else if (e.type === "rim") beep(520, 0.09, "square", 0.08);
     else if (e.type === "board") beep(220, 0.1, "square", 0.1);
-    else if (e.type === "score") { say(e.swish ? `SWISH! +${e.pts}` : e.pts === 2 ? "외곽슛! +2" : "굿! +1", e.swish ? "#7dff9a" : "#ffd24a"); [660, 880, 1100].forEach((f, i) => setTimeout(() => beep(f, 0.12, "triangle"), i * 70)); }
+    else if (e.type === "move") beep(e.move === 3 ? 240 : e.move === 2 ? 200 : 280, 0.14, "sawtooth", 0.05);
+    else if (e.type === "ankle") { say("발목 꺾기! 💥", "#ff9a4d"); beep(150, 0.25, "square", 0.12); }
+    else if (e.type === "layup") beep(380, 0.1, "triangle");
+    else if (e.type === "block") { say("블락!", "#ff7a6a"); beep(140, 0.2, "square", 0.15); }
+    else if (e.type === "score") { say(e.kind === "layup" ? `레이업! +${e.pts}` : e.swish ? `SWISH! +${e.pts}` : e.pts === 2 ? "외곽슛! +2" : "굿! +1", e.swish ? "#7dff9a" : "#ffd24a"); [660, 880, 1100].forEach((f, i) => setTimeout(() => beep(f, 0.12, "triangle"), i * 70)); }
     else if (e.type === "miss") say("아쉬워요!", "#ff7a6a");
     else if (e.type === "steal") { say("스틸 당했다!", "#ff7a6a"); beep(180, 0.2, "sawtooth", 0.15); }
     else if (e.type === "over") endGame();
@@ -72,4 +76,4 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__bb = { get state() { return state; }, start: () => { start(); }, input, step: (n = 1) => { for (let i = 0; i < n; i++) step(state, [input.cmd(), think(ai, state, 1, C.FIXED_DT)], C.FIXED_DT); handleEvents(); } };
+window.__bb = { pause: () => { running = false; }, get state() { return state; }, start: () => { start(); }, input, step: (n = 1) => { for (let i = 0; i < n; i++) step(state, [input.cmd(), think(ai, state, 1, C.FIXED_DT)], C.FIXED_DT); handleEvents(); } };
